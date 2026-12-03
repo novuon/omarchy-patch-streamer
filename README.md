@@ -1,8 +1,7 @@
 # Patch Streamer
 
-Go live from the Omarchy bar without OBS. Patch Streamer sends a display, the
-virtual `STREAM` display or Patch's Performer or Visualiser, with PipeWire
-audio, to any RTMP/RTMPS service (X, YouTube, Twitch…), an SRT listener, an
+Go live from the Omarchy bar without OBS. Patch Streamer sends a display or the
+virtual `STREAM` display, with PipeWire audio, to any RTMP/RTMPS service (X, YouTube, Twitch…), an SRT listener, an
 Icecast server or a file. It runs the same broadcast engine as Patch's
 Broadcast Unit (`patch-streamer`, from `crates/patch-broadcast`).
 
@@ -13,8 +12,7 @@ Open the widget. It reads top to bottom the way you run a stream:
 1. **Preview and level**: a live picture of what will be sent and the sound
    level, before and during the stream.
 2. **Go Live / End stream**, with the time on air, dropouts and data sent.
-3. **Picture**: the source (a display, `STREAM`, Performer, Visualiser or no
-   picture) and the quality. With `STREAM` chosen, turn the virtual display on
+3. **Picture**: the source (a display, `STREAM` or no picture) and the quality. With `STREAM` chosen, turn the virtual display on
    or off and arrange its windows here.
 4. **Sound**: the audio source.
 5. **Stream settings**: the same as OBS's *Settings → Stream*. Paste the

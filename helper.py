@@ -95,15 +95,6 @@ def grim_args(picture):
                 scale = min(1.0, PREVIEW_WIDTH / width)
                 return ["-o", name, "-s", f"{scale:.3f}"], None
         return None, "offline"
-    if picture in ("performer", "visualiser"):
-        for c in hypr("clients"):
-            klass = str(c.get("class") or "").lower()
-            title = str(c.get("title") or "").lower()
-            if "patch" in klass and picture[:6] in title and not c.get("hidden"):
-                (x, y), (w, h) = c.get("at", (0, 0)), c.get("size", (0, 0))
-                if w > 0 and h > 0:
-                    return ["-g", f"{x},{y} {w}x{h}", "-s", f"{min(1.0, PREVIEW_WIDTH / w):.3f}"], None
-        return None, "closed"
     return None, "none"
 
 

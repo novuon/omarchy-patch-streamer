@@ -22,12 +22,15 @@ test("tooltip content cannot be interpreted as HTML", () => {
     '&lt;img src="file:///tmp/test"&gt;&amp;');
 });
 
-test("the source menu includes the virtual display once and keeps Patch surfaces", () => {
+test("the source menu offers STREAM once, the displays by name, and audio only", () => {
   const options = model.buildVideoOptions(
-    [{ name: "STREAM" }, { name: "DP-1", width: 1920, height: 1080 }],
-    "STREAM", "%1 (%2×%3)", "Performer", "Visualiser", "Audio only");
+    [{ name: "STREAM" }, { name: "DP-1", width: 3840, height: 2160, description: "LG Electronics LG Ultra HD 0x000246B6" },
+     { name: "HDMI-A-1", width: 1920, height: 1080, description: "<b>x</b>" }],
+    "STREAM", "%1 · %2 (%3×%4)", "Audio only");
   assert.deepEqual(Array.from(options, (option) => option.value),
-    ["output:STREAM", "output:DP-1", "performer", "visualiser", "none"]);
+    ["output:STREAM", "output:DP-1", "output:HDMI-A-1", "none"]);
+  assert.equal(options[1].label, "LG Electronics LG Ultra HD · DP-1 (3840×2160)");
+  assert.ok(!/[<>]/.test(options[2].label));
 });
 
 test("RTMP configuration sends the selected video and audio sources", () => {

@@ -95,8 +95,6 @@ Panel {
     root.monitorObj ? root.monitorObj.monitors : [],
     strings.t("video.stream"),
     strings.t("video.monitor"),
-    strings.t("video.performer"),
-    strings.t("video.visualiser"),
     strings.t("video.none")
   )
   readonly property var audioOptions: Model.buildAudioOptions(root.audioSources)
@@ -140,8 +138,6 @@ Panel {
   function previewNoteText() {
     if (root.previewNote === "offline")
       return root.videoPicture === "output:STREAM" ? strings.t("preview.streamOff") : strings.t("preview.displayGone")
-    if (root.previewNote === "closed")
-      return root.videoPicture === "performer" ? strings.t("preview.performerClosed") : strings.t("preview.visualiserClosed")
     return strings.t("preview.waiting")
   }
 
@@ -335,7 +331,8 @@ Panel {
           if (parsed.target !== undefined) root.destTarget = String(parsed.target).slice(0, 2048)
           if (parsed.mount) root.destMount = String(parsed.mount).slice(0, 256)
           if (parsed.user) root.destUser = String(parsed.user).slice(0, 256)
-          if (parsed.picture) root.videoPicture = String(parsed.picture).slice(0, 80)
+          if (parsed.picture && String(parsed.picture).startsWith("output:") || parsed.picture === "none")
+            root.videoPicture = String(parsed.picture).slice(0, 80)
           if (parsed.preset) root.videoPreset = String(parsed.preset).slice(0, 16)
           if (parsed.source) root.audioSource = String(parsed.source).slice(0, 256)
           if (parsed.sourceLabel) root.audioLabel = String(parsed.sourceLabel).slice(0, 256)

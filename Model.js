@@ -13,6 +13,12 @@ function plainText(value) {
     .slice(0, 512);
 }
 
+// Device names go into Omarchy's Dropdown, whose text format the plugin
+// can't set: drop markup characters and cap the length.
+function safeLabel(value) {
+  return String(value === undefined || value === null ? "" : value).replace(/[<>&]/g, "").slice(0, 96);
+}
+
 function parseJson(text) {
   if (!text || text.length > MAX_JSON_BYTES) return null;
   var trimmed = String(text).trim();
@@ -79,7 +85,7 @@ function statusNote(st) {
   return "";
 }
 
-function buildVideoOptions(monitors, streamLabel, monitorTpl, performerLabel, visualiserLabel, noneLabel) {
+function buildVideoOptions(monitors, streamLabel, monitorTpl, noneLabel) {
   var opts = [];
   var seenStream = false;
   if (Array.isArray(monitors)) {
@@ -91,19 +97,21 @@ function buildVideoOptions(monitors, streamLabel, monitorTpl, performerLabel, vi
         seenStream = true;
         opts.unshift({ value: "output:STREAM", label: streamLabel });
       } else {
+        // "LG Ultra HD · DP-1 (3840×2160)": the screen's own name first.
+        var described = String(m.description || "").replace(/\s+0x[0-9A-Fa-f]+$/, "").trim();
         var label = monitorTpl
-          .replace("%1", name)
-          .replace("%2", String(m.width || 0))
-          .replace("%3", String(m.height || 0));
-        opts.push({ value: "output:" + name, label: label });
+          .replace("%1", described || name)
+          .replace("%2", name)
+          .replace("%3", String(m.width || 0))
+          .replace("%4", String(m.height || 0));
+        if (!described) label = label.replace(name + " · " + name, name);
+        opts.push({ value: "output:" + name, label: safeLabel(label) });
       }
     }
   }
   if (!seenStream) {
     opts.unshift({ value: "output:STREAM", label: streamLabel });
   }
-  opts.push({ value: "performer", label: performerLabel });
-  opts.push({ value: "visualiser", label: visualiserLabel });
   opts.push({ value: "none", label: noneLabel });
   return opts;
 }
@@ -114,7 +122,7 @@ function buildAudioOptions(sources) {
     for (var i = 0; i < sources.length; i++) {
       var s = sources[i];
       if (!s || !s.source) continue;
-      opts.push({ value: String(s.source), label: String(s.label || s.source) });
+      opts.push({ value: String(s.source), label: safeLabel(s.label || s.source) });
     }
   }
   if (opts.length === 0) {
