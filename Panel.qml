@@ -9,9 +9,13 @@ import qs.Commons
 import qs.Commons as Commons
 import "Model.js" as Model
 
-// Patch Streamer — OBS-free Omarchy bar plugin for live Wayland + PipeWire
-// streaming to RTMP/RTMPS, SRT, Icecast, or File, with virtual STREAM display
-// lifecycle management. Speaks the exact same broadcast.sock protocol as Patch.
+// Patch Streamer — streams a display or Patch's visuals with PipeWire audio
+// to RTMP/RTMPS, SRT, Icecast or a file, from the bar, without OBS. Speaks the
+// same broadcast.sock protocol as Patch's Broadcast Unit.
+//
+// The popup reads top to bottom the way a stream is run: see what goes out
+// (preview, level), go live, then the picture, the sound and the stream
+// settings (server URL and stream key, kept like OBS keeps them).
 Panel {
   id: root
   moduleName: "patch.streamer"
@@ -26,26 +30,22 @@ Panel {
   readonly property string settingsPath: root.homeDir !== ""
     ? (root.homeDir + "/.config/patch-streamer/settings.json")
     : ""
-
-  readonly property string localServerScript: decodeURIComponent(
-    Qt.resolvedUrl("local-rtmp.py").toString().replace(/^file:\/\//, "")
+  readonly property string helper: decodeURIComponent(
+    Qt.resolvedUrl("helper.py").toString().replace(/^file:\/\//, "")
   )
-  property var localEndpoint: null
-  property bool localTab: false
-  property bool outgoingExpanded: false
-  property bool localServerReady: false
-  readonly property bool previewWanted: root.opened && root.localTab && root.localServerReady
 
   // Material Design broadcast glyph (md-broadcast U+F0439).
   readonly property string iconGlyph: "\u{F0439}"
-  readonly property color fg: root.barForeground
-  // Omarchy's font tokens are exposed as a dynamic object.
+  readonly property color fg: Commons.Color.popups.text
+  readonly property color muted: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.62)
+  readonly property color faint: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.14)
   readonly property var fonts: Style.font
   readonly property string ff: root.fonts.family
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
-  // Live daemon & system state (never named `state` to avoid QML Item.state).
+  // ---- State ---------------------------------------------------------------
+
   property var statusObj: null
   property var monitorObj: null
   property var audioSources: []
@@ -54,8 +54,12 @@ Panel {
   property string actionMessage: ""
   property string errorMessage: ""
   property bool settingsLoaded: false
+  property bool secretsLoaded: false
+  property bool settingsOpen: false
+  property real previewLevel: 0.0
+  property string previewNote: ""
 
-  // Form fields (non-secret values persisted to settings.json; secrets stay in memory).
+  // Saved in settings.json; the secrets go to a separate owner-only file.
   property string destKind: "rtmp"
   property string destTarget: ""
   property string destKey: ""
@@ -71,17 +75,21 @@ Panel {
   readonly property string bcState: Model.statusState(root.statusObj)
   readonly property bool isActive: Model.isActive(root.statusObj)
   readonly property bool isLive: root.bcState === "live"
+  readonly property bool sendsVideo: root.destKind === "rtmp" || root.destKind === "srt"
   readonly property bool streamOnline: Boolean(root.monitorObj && root.monitorObj.online)
   readonly property int streamWindows: root.monitorObj ? (Number(root.monitorObj.windows) || 0) : 0
   readonly property bool arrangerAvailable: Boolean(root.monitorObj && root.monitorObj.arranger_available)
-  readonly property real meterLevel: root.isActive && root.statusObj ? Model.ampToMeter(root.statusObj.level) : 0.0
-  readonly property string peakText: root.isActive && root.statusObj ? Model.ampToDb(root.statusObj.peak) : "-∞"
+  readonly property real meterLevel: root.isActive && root.statusObj
+    ? Model.ampToMeter(root.statusObj.level) : Model.ampToMeter(root.previewLevel)
+  readonly property string peakText: root.isActive && root.statusObj
+    ? Model.ampToDb(root.statusObj.peak) : Model.ampToDb(root.previewLevel)
   readonly property int dropoutsCount: root.isActive && root.statusObj ? (Number(root.statusObj.dropouts) || 0) : 0
-  readonly property string uptimeText: root.isActive && root.statusObj ? Model.formatClock(root.statusObj.wall) : "00:00:00"
+  readonly property string uptimeText: root.isActive && root.statusObj ? Model.formatClock(root.statusObj.wall) : ""
   readonly property string sentMbText: root.isActive && root.statusObj ? Model.formatMegabytes(root.statusObj.bytes) : "0.0"
-  readonly property string activeTarget: root.isActive && root.statusObj && root.statusObj.target ? String(root.statusObj.target) : ""
   readonly property bool pictureWaiting: root.isActive && root.statusObj && root.statusObj.picture && root.statusObj.picture_live === false
   readonly property string statusNoteText: root.errorMessage !== "" ? root.errorMessage : Model.statusNote(root.statusObj)
+  readonly property string missingSetting: Model.missingSetting(root.destKind, root.destTarget, root.destKey)
+  readonly property bool ready: root.missingSetting === ""
 
   readonly property var videoOptions: Model.buildVideoOptions(
     root.monitorObj ? root.monitorObj.monitors : [],
@@ -93,17 +101,19 @@ Panel {
   )
   readonly property var audioOptions: Model.buildAudioOptions(root.audioSources)
   readonly property var presetOptions: [
-    { value: "1080p60", label: "1080p · 60 fps (6 Mb/s)" },
-    { value: "1080p30", label: "1080p · 30 fps (4.5 Mb/s)" },
-    { value: "720p60",  label: "720p · 60 fps (4.5 Mb/s)" },
-    { value: "720p30",  label: "720p · 30 fps (4 Mb/s)" }
+    { value: "1080p60", label: strings.t("preset.1080p60") },
+    { value: "1080p30", label: strings.t("preset.1080p30") },
+    { value: "720p60", label: strings.t("preset.720p60") },
+    { value: "720p30", label: strings.t("preset.720p30") }
+  ]
+  readonly property var kindOptions: [
+    { value: "rtmp", label: strings.t("kind.rtmp") },
+    { value: "srt", label: strings.t("kind.srt") },
+    { value: "icecast", label: strings.t("kind.icecast") },
+    { value: "file", label: strings.t("kind.file") }
   ]
 
-  function selectTab(local) {
-    root.localTab = local
-    panelScroll.cancelFlick()
-    panelScroll.contentY = 0
-  }
+  // ---- Behaviour -----------------------------------------------------------
 
   function statusHeading() {
     if (root.bcState === "live") return strings.t("state.live")
@@ -121,6 +131,20 @@ Panel {
     return strings.t("tooltip.offline")
   }
 
+  function missingText() {
+    if (root.missingSetting === "file") return strings.t("missing.file")
+    if (root.missingSetting === "key") return strings.t("missing.key")
+    return strings.t("missing.server")
+  }
+
+  function previewNoteText() {
+    if (root.previewNote === "offline")
+      return root.videoPicture === "output:STREAM" ? strings.t("preview.streamOff") : strings.t("preview.displayGone")
+    if (root.previewNote === "closed")
+      return root.videoPicture === "performer" ? strings.t("preview.performerClosed") : strings.t("preview.visualiserClosed")
+    return strings.t("preview.waiting")
+  }
+
   function refreshStatus() {
     if (!statusProc.running) statusProc.running = true
   }
@@ -131,22 +155,35 @@ Panel {
   }
 
   function saveSettings() {
-    if (root.settingsPath === "" || saveProc.running) return
-    var data = {
-      kind: root.destKind,
-      target: root.destTarget,
-      mount: root.destMount,
-      user: root.destUser,
-      picture: root.videoPicture,
-      preset: root.videoPreset,
-      source: root.audioSource,
-      sourceLabel: root.audioLabel
-    }
+    if (root.settingsPath === "" || !root.settingsLoaded) return
+    if (saveProc.running) { saveRetry.restart(); return }
     saveProc.environment = {
       PATCH_STREAMER_SETTINGS_PATH: root.settingsPath,
-      PATCH_STREAMER_SETTINGS_JSON: JSON.stringify(data, null, 2)
+      PATCH_STREAMER_SETTINGS_JSON: JSON.stringify({
+        kind: root.destKind,
+        target: root.destTarget,
+        mount: root.destMount,
+        user: root.destUser,
+        picture: root.videoPicture,
+        preset: root.videoPreset,
+        source: root.audioSource,
+        sourceLabel: root.audioLabel
+      }, null, 2)
     }
     saveProc.running = true
+  }
+
+  function saveSecrets() {
+    if (!root.secretsLoaded) return
+    if (saveSecretsProc.running) { saveSecretsRetry.restart(); return }
+    saveSecretsProc.environment = {
+      PATCH_STREAMER_SECRETS: JSON.stringify({
+        rtmpKey: root.destKey,
+        srtPassphrase: root.srtPassphrase,
+        icecastPassword: root.destPassword
+      })
+    }
+    saveSecretsProc.running = true
   }
 
   function toggleStreamDisplay() {
@@ -157,29 +194,28 @@ Panel {
 
   function startBroadcast() {
     if (root.busy || root.isActive) return
-    const local = root.localTab && root.localServerReady && root.localEndpoint
-    if (root.localTab && !local) return
-    if (!local && root.destTarget.trim() === "") {
-      root.errorMessage = strings.t("error.noTarget")
+    if (!root.ready) {
+      root.settingsOpen = true
       return
     }
     root.errorMessage = ""
     root.actionMessage = strings.t("action.starting")
     root.busy = true
     root.saveSettings()
-    var payload = Model.buildStartPayload({
-      kind: local ? "rtmp" : root.destKind,
-      target: local ? root.localEndpoint.publishUrl : root.destTarget,
-      key: local ? root.localEndpoint.key : (root.destKind === "srt" ? root.srtPassphrase : root.destKey),
-      mount: root.destMount,
-      user: root.destUser,
-      password: root.destPassword,
-      picture: root.videoPicture,
-      preset: root.videoPreset,
-      source: root.audioSource,
-      sourceLabel: root.audioLabel
-    })
-    startProc.environment = { PATCH_STREAMER_CONFIG: JSON.stringify(payload) }
+    startProc.environment = {
+      PATCH_STREAMER_CONFIG: JSON.stringify(Model.buildStartPayload({
+        kind: root.destKind,
+        target: root.destTarget,
+        key: root.destKind === "srt" ? root.srtPassphrase : root.destKey,
+        mount: root.destMount,
+        user: root.destUser,
+        password: root.destPassword,
+        picture: root.videoPicture,
+        preset: root.videoPreset,
+        source: root.audioSource,
+        sourceLabel: root.audioLabel
+      }))
+    }
     startProc.running = true
   }
 
@@ -191,77 +227,7 @@ Panel {
     stopProc.running = true
   }
 
-  // ---- Background processes (no shell interpolation of user input) --------
-
-  Process {
-    id: endpointProc
-    command: ["python3", root.localServerScript, "info"]
-    stdout: StdioCollector {
-      onStreamFinished: {
-        const endpoint = Model.parseJson(text)
-        if (endpoint && /^rtmp:\/\/[0-9.]+:1935\/live$/.test(endpoint.url)
-            && endpoint.publishUrl === "rtmp://127.0.0.1:1935/live"
-            && /^[a-f0-9]{48}$/.test(endpoint.key))
-          root.localEndpoint = endpoint
-      }
-    }
-    onExited: function(code) {
-      if (code !== 0) root.errorMessage = strings.t("error.localEndpoint")
-    }
-  }
-
-  Process {
-    id: localServerProc
-    command: ["python3", root.localServerScript, "serve"]
-    stdout: SplitParser {
-      onRead: function(line) {
-        if (line.includes("[RTMP] started with listener")) root.localServerReady = true
-      }
-    }
-    stderr: SplitParser {}
-    onExited: function(code) {
-      root.localServerReady = false
-      if (code !== 0) root.errorMessage = strings.t("error.localServer")
-    }
-  }
-
-  onPreviewWantedChanged: {
-    if (previewWanted) previewProc.running = true
-    else {
-      previewRetry.stop()
-      previewExpiry.stop()
-      previewProc.running = false
-      previewDisplay.clearFrames()
-    }
-  }
-
-  Process {
-    id: previewProc
-    command: ["python3", root.localServerScript, "preview"]
-    stdout: SplitParser {
-      onRead: function(data) {
-        if (root.previewWanted && data.length <= 344000) {
-          previewDisplay.showFrame(data)
-          previewExpiry.restart()
-        }
-      }
-    }
-    onExited: {
-      if (root.previewWanted) previewRetry.restart()
-    }
-  }
-
-  Timer {
-    id: previewExpiry
-    interval: 4000
-    onTriggered: previewDisplay.clearFrames()
-  }
-
-  Timer {
-    id: previewRetry
-    interval: 1500
-    onTriggered: if (root.previewWanted) previewProc.running = true
-  }
+  // ---- Background processes (arguments only; no shell) ---------------------
 
   Process {
     id: statusProc
@@ -298,12 +264,7 @@ Panel {
           root.audioSources = parsed.sources
           if (root.audioSource === "") {
             root.audioSource = Model.defaultAudioValue(parsed.sources)
-            for (let i = 0; i < parsed.sources.length; i++) {
-              if (parsed.sources[i].source === root.audioSource) {
-                root.audioLabel = String(parsed.sources[i].label || root.audioSource)
-                break
-              }
-            }
+            root.audioLabel = Model.labelFor(root.audioOptions, root.audioSource)
           }
         }
       }
@@ -323,10 +284,9 @@ Panel {
     stderr: StdioCollector { id: streamErr; waitForEnd: true }
     onExited: function(code) {
       root.streamBusy = false
-      if (code !== 0) {
-        root.errorMessage = Model.lastErrorLine(streamErr.text)
-      }
+      if (code !== 0) root.errorMessage = Model.lastErrorLine(streamErr.text)
       root.refreshDevices()
+      root.restartPreview()
     }
   }
 
@@ -344,11 +304,9 @@ Panel {
     onExited: function(code) {
       root.busy = false
       root.actionMessage = ""
-      if (code !== 0) {
-        root.errorMessage = Model.lastErrorLine(startErr.text) || strings.t("error.missingBinary")
-      } else {
-        root.errorMessage = ""
-      }
+      root.errorMessage = code !== 0
+        ? (Model.lastErrorLine(startErr.text) || strings.t("error.missingBinary"))
+        : ""
       root.refreshStatus()
     }
   }
@@ -360,9 +318,7 @@ Panel {
     onExited: function(code) {
       root.busy = false
       root.actionMessage = ""
-      if (code !== 0) {
-        root.errorMessage = Model.lastErrorLine(stopErr.text)
-      }
+      if (code !== 0) root.errorMessage = Model.lastErrorLine(stopErr.text)
       root.refreshStatus()
     }
   }
@@ -375,31 +331,125 @@ Panel {
       onStreamFinished: {
         var parsed = Model.parseJson(text)
         if (parsed && typeof parsed === "object") {
-          if (parsed.kind) root.destKind = String(parsed.kind)
-          if (parsed.target !== undefined) root.destTarget = String(parsed.target)
-          if (parsed.mount) root.destMount = String(parsed.mount)
-          if (parsed.user) root.destUser = String(parsed.user)
-          if (parsed.picture) root.videoPicture = String(parsed.picture)
-          if (parsed.preset) root.videoPreset = String(parsed.preset)
-          if (parsed.source) root.audioSource = String(parsed.source)
-          if (parsed.sourceLabel) root.audioLabel = String(parsed.sourceLabel)
+          if (parsed.kind && Model.validKind(parsed.kind)) root.destKind = String(parsed.kind)
+          if (parsed.target !== undefined) root.destTarget = String(parsed.target).slice(0, 2048)
+          if (parsed.mount) root.destMount = String(parsed.mount).slice(0, 256)
+          if (parsed.user) root.destUser = String(parsed.user).slice(0, 256)
+          if (parsed.picture) root.videoPicture = String(parsed.picture).slice(0, 80)
+          if (parsed.preset) root.videoPreset = String(parsed.preset).slice(0, 16)
+          if (parsed.source) root.audioSource = String(parsed.source).slice(0, 256)
+          if (parsed.sourceLabel) root.audioLabel = String(parsed.sourceLabel).slice(0, 256)
         }
-        root.settingsLoaded = true
       }
     }
-    onExited: root.settingsLoaded = true
+    onExited: {
+      root.settingsLoaded = true
+      // First run, or nothing set up yet: open the stream settings.
+      if (!root.ready && !root.isActive) root.settingsOpen = true
+    }
   }
+
+  Process {
+    id: loadSecretsProc
+    command: ["python3", root.helper, "secrets-load"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var parsed = Model.parseJson(text)
+        if (parsed && typeof parsed === "object") {
+          if (root.destKey === "") root.destKey = String(parsed.rtmpKey || "")
+          if (root.srtPassphrase === "") root.srtPassphrase = String(parsed.srtPassphrase || "")
+          if (root.destPassword === "") root.destPassword = String(parsed.icecastPassword || "")
+        }
+      }
+    }
+    onExited: {
+      root.secretsLoaded = true
+      if (!root.ready && !root.isActive) root.settingsOpen = true
+    }
+  }
+
+  Process {
+    id: saveSecretsProc
+    command: ["python3", root.helper, "secrets-save"]
+    stderr: StdioCollector { id: secretsErr; waitForEnd: true }
+    onExited: function(code) {
+      if (code !== 0) root.errorMessage = strings.t("error.saveSecrets")
+    }
+  }
+
+  Timer { id: saveSecretsRetry; interval: 300; onTriggered: root.saveSecrets() }
+  Timer { id: saveSecretsSoon; interval: 400; onTriggered: root.saveSecrets() }
 
   Process {
     id: saveProc
     command: [
       "python3", "-c",
-      "import os, pathlib; p = pathlib.Path(os.environ['PATCH_STREAMER_SETTINGS_PATH']); p.parent.mkdir(parents=True, exist_ok=True); p.write_text(os.environ['PATCH_STREAMER_SETTINGS_JSON'])"
+      "import os, pathlib; p = pathlib.Path(os.environ['PATCH_STREAMER_SETTINGS_PATH']); p.parent.mkdir(parents=True, exist_ok=True); t = p.with_name(p.name + '.tmp'); t.write_text(os.environ['PATCH_STREAMER_SETTINGS_JSON']); os.replace(t, p)"
     ]
   }
 
+  Timer { id: saveRetry; interval: 300; onTriggered: root.saveSettings() }
+
+  // Preview: a small picture of what goes out, twice a second, only while the
+  // popup is open (the stream itself never waits on it).
+  readonly property bool previewWanted: root.opened && root.sendsVideo && root.videoPicture !== "none"
+
+  function restartPreview() {
+    previewProc.running = false
+    root.previewNote = ""
+    previewFrame.clear()
+    if (root.previewWanted) previewRestart.restart()
+  }
+
+  onPreviewWantedChanged: root.restartPreview()
+  onVideoPictureChanged: root.restartPreview()
+
+  Timer { id: previewRestart; interval: 50; onTriggered: if (root.previewWanted) previewProc.running = true }
+
+  Process {
+    id: previewProc
+    command: ["python3", root.helper, "preview", root.videoPicture]
+    stdout: SplitParser {
+      onRead: function(line) {
+        if (line.startsWith("frame ") && line.length < 350000) {
+          root.previewNote = ""
+          previewFrame.show(line.slice(6))
+        } else if (line.startsWith("note ")) {
+          root.previewNote = line.slice(5, 20)
+          previewFrame.clear()
+        }
+      }
+    }
+  }
+
+  // Level meter before going live (while live, the engine's own level shows).
+  readonly property bool meterWanted: root.opened && !root.isActive && root.audioSource.startsWith("device:")
+
+  function restartMeter() {
+    meterProc.running = false
+    root.previewLevel = 0
+    if (root.meterWanted) meterRestart.restart()
+  }
+
+  onMeterWantedChanged: root.restartMeter()
+  onAudioSourceChanged: root.restartMeter()
+
+  Timer { id: meterRestart; interval: 50; onTriggered: if (root.meterWanted) meterProc.running = true }
+
+  Process {
+    id: meterProc
+    command: ["python3", root.helper, "meter", root.audioSource]
+    stdout: SplitParser {
+      onRead: function(line) {
+        const v = Number(line)
+        if (isFinite(v)) root.previewLevel = Math.max(0, Math.min(1, v))
+      }
+    }
+  }
+
   Timer {
-    interval: (root.opened || root.isActive) ? 1500 : 12000
+    interval: (root.opened || root.isActive) ? 1000 : 12000
     running: true
     repeat: true
     triggeredOnStart: true
@@ -407,56 +457,38 @@ Panel {
   }
 
   onOpenedChanged: {
-    if (opened) {
-      if (!endpointProc.running) endpointProc.running = true
-      if (!root.settingsLoaded && root.settingsPath !== "") loadSettingsProc.running = true
-      root.refreshStatus()
-      root.refreshDevices()
-    }
+    if (!opened) return
+    if (!root.settingsLoaded && root.settingsPath !== "") loadSettingsProc.running = true
+    if (!root.secretsLoaded) loadSecretsProc.running = true
+    root.refreshStatus()
+    root.refreshDevices()
   }
 
-  // ---- Bar button ---------------------------------------------------------
+  // ---- Bar button ----------------------------------------------------------
 
   BarIconButton {
     id: button
     anchors.fill: parent
     bar: root.bar
     text: root.iconGlyph
-    active: root.isLive
+    active: root.isLive || root.bcState === "reconnecting" || root.bcState === "error"
     tooltipText: root.tooltipLabel()
     onPressed: root.toggle()
   }
 
-  component SecretField: Row {
-    id: secretField
-    required property string secret
-    required property string label
-    signal edited(string value)
-    spacing: Style.space(6)
+  // ---- Small building blocks -----------------------------------------------
 
-    TextField {
-      width: parent.width - copyButton.width - parent.spacing
-      text: root.isActive || root.busy ? "" : secretField.secret
-      placeholderText: (root.isActive || root.busy) && secretField.secret !== ""
-        ? "••••" : secretField.label
-      Accessible.name: secretField.label
-      password: true
-      enabled: !root.isActive && !root.busy
-      foreground: root.fg
-      onTextEdited: secretField.edited(text)
-    }
-
-    CopyButton {
-      id: copyButton
-      value: secretField.secret
-      label: strings.t("action.copySecret")
-    }
+  component Caption: Text {
+    textFormat: Text.PlainText
+    color: root.muted
+    font.family: root.ff
+    font.pixelSize: root.fonts.caption
   }
 
   component CopyButton: Button {
     id: copyControl
     required property string value
-    required property string label
+    property string label: strings.t("action.copy")
     text: copied.running ? strings.t("action.copied") : label
     bordered: true
     foreground: root.fg
@@ -482,7 +514,47 @@ Panel {
     Timer { id: copied; interval: 1500 }
   }
 
-  // ---- Popup panel --------------------------------------------------------
+  // A labelled input with an optional Copy button. Secrets stay masked: they
+  // can be pasted, replaced and copied, never shown (a stream can be watching).
+  component Field: Column {
+    id: field
+    required property string label
+    required property string value
+    property string placeholder: ""
+    property bool secret: false
+    property bool copyable: true
+    signal edited(string value)
+    signal finished()
+    width: parent ? parent.width : 0
+    spacing: Style.space(4)
+
+    Caption { text: field.label }
+
+    Row {
+      width: parent.width
+      spacing: Style.space(6)
+
+      TextField {
+        width: parent.width - (copy.visible ? copy.width + parent.spacing : 0)
+        text: field.value
+        password: field.secret
+        placeholderText: field.placeholder
+        enabled: !root.isActive && !root.busy
+        foreground: root.fg
+        Accessible.name: field.label
+        onTextEdited: field.edited(text)
+        onEditingFinished: field.finished()
+      }
+
+      CopyButton {
+        id: copy
+        visible: field.copyable
+        value: field.value
+      }
+    }
+  }
+
+  // ---- Popup ---------------------------------------------------------------
 
   KeyboardPanel {
     id: panel
@@ -490,8 +562,8 @@ Panel {
     owner: root
     bar: root.bar
     open: root.opened
-    contentWidth: panel.fittedContentWidth(Style.space(380))
-    contentHeight: panel.fittedContentHeight(panelColumn.implicitHeight, Style.space(620))
+    contentWidth: panel.fittedContentWidth(Style.space(400))
+    contentHeight: panel.fittedContentHeight(panelColumn.implicitHeight, Style.space(720))
 
     Flickable {
       id: panelScroll
@@ -509,68 +581,155 @@ Panel {
         width: panelScroll.width - (panelScroll.interactive ? panelScrollbar.implicitWidth : 0)
         spacing: Style.space(10)
 
-        Row {
+        // -- State: ON AIR / OFF AIR with the time on air ----------------------
+        Item {
           width: parent.width
-          spacing: Style.space(6)
+          height: heading.implicitHeight
 
-          Button {
-            width: (parent.width - parent.spacing) / 2
-            text: strings.t("tab.stream")
-            bordered: true
-            foreground: root.fg
-            selected: !root.localTab
-            onClicked: root.selectTab(false)
-          }
-
-          Button {
-            width: (parent.width - parent.spacing) / 2
-            text: strings.t("tab.local")
-            bordered: true
-            foreground: root.fg
-            selected: root.localTab
-            onClicked: root.selectTab(true)
-          }
-        }
-
-        // Header: title + live state + uptime
-        Row {
-          width: parent.width
-          spacing: Style.space(8)
-
-          Rectangle {
-            width: Style.space(8)
-            height: Style.space(8)
-            radius: width / 2
+          Row {
+            spacing: Style.space(8)
             anchors.verticalCenter: parent.verticalCenter
-            color: root.isLive ? Commons.Color.urgent
-              : root.bcState === "error" ? Commons.Color.urgent
-              : root.isActive ? Commons.Color.accent
-              : Qt.darker(root.fg, 2.0)
+
+            Rectangle {
+              width: Style.space(9)
+              height: width
+              radius: width / 2
+              anchors.verticalCenter: parent.verticalCenter
+              color: root.isLive || root.bcState === "error" ? Commons.Color.urgent
+                : root.isActive ? Commons.Color.accent
+                : root.faint
+              SequentialAnimation on opacity {
+                running: root.isLive && Style.duration(1000) > 0
+                loops: Animation.Infinite
+                alwaysRunToEnd: true
+                NumberAnimation { to: 0.35; duration: Style.duration(900); easing.type: Easing.InOutSine }
+                NumberAnimation { to: 1.0; duration: Style.duration(900); easing.type: Easing.InOutSine }
+              }
+            }
+
+            Text {
+              id: heading
+              textFormat: Text.PlainText
+              text: root.statusHeading()
+              font.bold: true
+              color: root.isLive || root.bcState === "error" ? Commons.Color.urgent : root.fg
+              font.family: root.ff
+              font.pixelSize: root.fonts.title
+            }
           }
 
           Text {
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText
-            text: root.statusHeading()
-            font.bold: true
-            color: root.isLive ? Commons.Color.urgent : root.fg
+            text: root.uptimeText
+            color: root.fg
             font.family: root.ff
             font.pixelSize: root.fonts.title
-            anchors.verticalCenter: parent.verticalCenter
-          }
-
-          Item { width: Style.space(4); height: 1 }
-
-          Text {
-            textFormat: Text.PlainText
-            text: root.isActive ? root.uptimeText : ""
-            color: Qt.darker(root.fg, 1.35)
-            font.family: root.ff
-            font.pixelSize: root.fonts.bodySmall
-            anchors.verticalCenter: parent.verticalCenter
+            font.features: { "tnum": 1 }
           }
         }
 
-        // Live audio level meter + telemetry row
+        // -- Preview -----------------------------------------------------------
+        Rectangle {
+          id: previewBox
+          visible: root.sendsVideo
+          width: parent.width
+          height: Math.round(width * 9 / 16)
+          radius: Style.cornerRadius
+          color: "#0d0d0d"
+          clip: true
+          Accessible.name: strings.t("preview.label")
+
+          Item {
+            id: previewFrame
+            anchors.fill: parent
+            property Item front: null
+
+            function show(data) {
+              const back = front === frameA ? frameB : frameA
+              if (back.status !== Image.Loading) back.source = "data:image/jpeg;base64," + data
+            }
+            function clear() {
+              front = null
+              frameA.source = ""
+              frameB.source = ""
+            }
+
+            Image {
+              id: frameA
+              anchors.fill: parent
+              visible: previewFrame.front === frameA
+              asynchronous: true
+              cache: false
+              fillMode: Image.PreserveAspectFit
+              onStatusChanged: if (status === Image.Ready) previewFrame.front = frameA
+            }
+            Image {
+              id: frameB
+              anchors.fill: parent
+              visible: previewFrame.front === frameB
+              asynchronous: true
+              cache: false
+              fillMode: Image.PreserveAspectFit
+              onStatusChanged: if (status === Image.Ready) previewFrame.front = frameB
+            }
+          }
+
+          // Nothing to show: say why, and offer the fix where there is one.
+          Column {
+            visible: previewFrame.front === null
+            anchors.centerIn: parent
+            width: parent.width - Style.space(32)
+            spacing: Style.space(8)
+
+            Text {
+              width: parent.width
+              horizontalAlignment: Text.AlignHCenter
+              wrapMode: Text.WordWrap
+              textFormat: Text.PlainText
+              text: root.videoPicture === "none" ? strings.t("preview.audioOnly") : root.previewNoteText()
+              color: "#d8d8d8"
+              font.family: root.ff
+              font.pixelSize: root.fonts.bodySmall
+            }
+
+            Button {
+              visible: root.previewNote === "offline" && root.videoPicture === "output:STREAM"
+              anchors.horizontalCenter: parent.horizontalCenter
+              text: root.streamBusy ? strings.t("streamDisplay.starting") : strings.t("streamDisplay.turnOn")
+              bordered: true
+              foreground: "#f0f0f0"
+              enabled: !root.streamBusy
+              onClicked: root.toggleStreamDisplay()
+            }
+          }
+
+          // LIVE badge over the picture.
+          Rectangle {
+            visible: root.isLive
+            anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.margins: Style.space(8)
+            radius: Style.space(3)
+            color: Commons.Color.urgent
+            width: liveText.implicitWidth + Style.space(12)
+            height: liveText.implicitHeight + Style.space(4)
+
+            Text {
+              id: liveText
+              anchors.centerIn: parent
+              textFormat: Text.PlainText
+              text: strings.t("preview.live")
+              color: "#ffffff"
+              font.family: root.ff
+              font.pixelSize: root.fonts.caption
+              font.bold: true
+            }
+          }
+        }
+
+        // -- Level -------------------------------------------------------------
         Column {
           width: parent.width
           spacing: Style.space(4)
@@ -579,89 +738,79 @@ Panel {
             width: parent.width
             height: Style.space(6)
             radius: Style.space(3)
-            color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.14)
+            color: root.faint
 
             Rectangle {
               height: parent.height
               radius: parent.radius
               width: Math.max(0, Math.min(parent.width, parent.width * root.meterLevel))
-              color: root.meterLevel > 0.92 ? Commons.Color.urgent : Commons.Color.accent
-              Behavior on width {
-                NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic }
-              }
+              color: root.meterLevel > 0.95 ? Commons.Color.urgent : Commons.Color.accent
+              Behavior on width { NumberAnimation { duration: Style.duration(90); easing.type: Easing.OutCubic } }
             }
           }
 
-          Row {
+          Item {
             width: parent.width
-            spacing: Style.space(12)
+            height: peak.implicitHeight
 
-            Text {
-              textFormat: Text.PlainText
+            Caption {
+              id: peak
               text: strings.t("metrics.peak").arg(root.peakText)
-              color: Qt.darker(root.fg, 1.45)
-              font.family: root.ff
-              font.pixelSize: root.fonts.caption
+              font.features: { "tnum": 1 }
             }
-            Text {
-              textFormat: Text.PlainText
+
+            Caption {
+              anchors.right: parent.right
+              visible: root.isActive
               text: strings.tn("metrics.dropouts", root.dropoutsCount).arg(Commons.I18n.formatNumber(root.dropoutsCount))
-              color: root.dropoutsCount > 0 ? Commons.Color.urgent : Qt.darker(root.fg, 1.45)
-              font.family: root.ff
-              font.pixelSize: root.fonts.caption
+                + "  ·  " + strings.t("metrics.sent").arg(root.sentMbText)
+              color: root.dropoutsCount > 0 ? Commons.Color.urgent : root.muted
+              font.features: { "tnum": 1 }
             }
-            Text {
-              textFormat: Text.PlainText
-              text: root.isActive ? strings.t("metrics.sent").arg(root.sentMbText) : strings.t("metrics.notSending")
-              color: Qt.darker(root.fg, 1.45)
-              font.family: root.ff
-              font.pixelSize: root.fonts.caption
-            }
-          }
-
-          Text {
-            visible: root.activeTarget !== ""
-            width: parent.width
-            elide: Text.ElideRight
-            textFormat: Text.PlainText
-            text: strings.t("metrics.sendsTo").arg(root.activeTarget)
-            color: Qt.darker(root.fg, 1.5)
-            font.family: root.ff
-            font.pixelSize: root.fonts.caption
-          }
-
-          Text {
-            visible: root.pictureWaiting
-            width: parent.width
-            wrapMode: Text.WordWrap
-            textFormat: Text.PlainText
-            text: strings.t("metrics.pictureWaiting")
-            color: Commons.Color.accent
-            font.family: root.ff
-            font.pixelSize: root.fonts.caption
-          }
-
-          Text {
-            visible: root.statusNoteText !== ""
-            width: parent.width
-            wrapMode: Text.WordWrap
-            textFormat: Text.PlainText
-            text: root.statusNoteText
-            color: root.bcState === "error" || root.errorMessage !== "" ? Commons.Color.urgent : Qt.darker(root.fg, 1.4)
-            font.family: root.ff
-            font.pixelSize: root.fonts.caption
           }
         }
 
-        Column {
-          visible: !root.localTab
+        // -- Go Live / Stop ----------------------------------------------------
+        Button {
           width: parent.width
-          spacing: Style.space(10)
+          text: root.busy ? root.actionMessage
+            : root.isActive ? strings.t("action.stop")
+            : root.destKind === "file" ? strings.t("action.record")
+            : strings.t("action.goLive")
+          bordered: true
+          active: root.isActive
+          selected: !root.isActive && root.ready
+          fontSize: root.fonts.subtitle
+          verticalPadding: Style.space(9)
+          enabled: !root.busy
+          foreground: root.isActive ? Commons.Color.urgent : root.fg
+          onClicked: if (root.isActive) root.stopBroadcast(); else root.startBroadcast()
+        }
 
-          PanelSeparator { foreground: root.fg }
+        Text {
+          visible: text !== ""
+          width: parent.width
+          wrapMode: Text.WordWrap
+          textFormat: Text.PlainText
+          text: root.statusNoteText !== "" ? root.statusNoteText
+            : root.pictureWaiting ? strings.t("metrics.pictureWaiting")
+            : (!root.isActive && !root.ready && root.settingsLoaded && root.secretsLoaded) ? root.missingText()
+            : ""
+          color: root.statusNoteText !== "" && (root.bcState === "error" || root.errorMessage !== "")
+            ? Commons.Color.urgent : root.muted
+          font.family: root.ff
+          font.pixelSize: root.fonts.caption
+        }
 
-          // Video & Audio sources
-          PanelSectionHeader { text: strings.t("section.sources"); foreground: root.fg }
+        PanelSeparator { foreground: root.fg }
+
+        // -- Picture -----------------------------------------------------------
+        PanelSectionHeader { visible: root.sendsVideo; text: strings.t("section.picture"); foreground: root.fg }
+
+        Column {
+          visible: root.sendsVideo
+          width: parent.width
+          spacing: Style.space(8)
 
           Dropdown {
             width: parent.width
@@ -692,39 +841,19 @@ Panel {
             }
           }
 
-          Dropdown {
+          // The virtual STREAM display: only relevant when it is the picture.
+          Item {
+            visible: root.videoPicture === "output:STREAM"
             width: parent.width
-            label: strings.t("field.audio")
-            value: root.audioSource
-            options: root.audioOptions
-            enabled: !root.isActive
-            foreground: root.fg
-            fontFamily: root.ff
-            onChanged: function(v) {
-              root.audioSource = v
-              for (let i = 0; i < root.audioOptions.length; i++) {
-                if (root.audioOptions[i].value === v) {
-                  root.audioLabel = root.audioOptions[i].label
-                  break
-                }
-              }
-              root.saveSettings()
-            }
-          }
-
-          PanelSeparator { foreground: root.fg }
-
-          // Virtual STREAM display section
-          PanelSectionHeader { text: strings.t("streamDisplay.section"); foreground: root.fg }
-
-          Row {
-            width: parent.width
-            spacing: Style.space(8)
+            height: Math.max(streamText.implicitHeight, streamSwitch.implicitHeight)
 
             Column {
-              width: parent.width - streamSwitch.implicitWidth - Style.space(8)
-              spacing: Style.space(2)
+              id: streamText
+              anchors.left: parent.left
+              anchors.right: streamSwitch.left
+              anchors.rightMargin: Style.space(8)
               anchors.verticalCenter: parent.verticalCenter
+              spacing: Style.space(2)
 
               Text {
                 textFormat: Text.PlainText
@@ -733,281 +862,202 @@ Panel {
                 font.family: root.ff
                 font.pixelSize: root.fonts.body
               }
-              Text {
-                textFormat: Text.PlainText
+              Caption {
                 text: root.streamOnline
                   ? strings.tn("streamDisplay.online", root.streamWindows).arg(Commons.I18n.formatNumber(root.streamWindows))
                   : strings.t("streamDisplay.offline")
-                color: root.streamOnline ? Commons.Color.accent : Qt.darker(root.fg, 1.5)
-                font.family: root.ff
-                font.pixelSize: root.fonts.caption
+                color: root.streamOnline ? Commons.Color.accent : root.muted
               }
             }
 
             ToggleSwitch {
               id: streamSwitch
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
               checked: root.streamOnline
               busy: root.streamBusy
-              anchors.verticalCenter: parent.verticalCenter
+              interactive: !root.isActive
               onToggled: root.toggleStreamDisplay()
             }
           }
 
           Button {
-            visible: root.arrangerAvailable
+            visible: root.videoPicture === "output:STREAM" && root.streamOnline && root.arrangerAvailable
             width: parent.width
             text: strings.t("streamDisplay.arranger")
             bordered: true
             foreground: root.fg
-            onClicked: {
-              Quickshell.execDetached(["omarchy-stream-arranger"])
-            }
+            onClicked: Quickshell.execDetached(["omarchy-stream-arranger"])
           }
+        }
 
-          PanelSeparator { foreground: root.fg }
+        // -- Sound -------------------------------------------------------------
+        PanelSectionHeader { text: strings.t("section.sound"); foreground: root.fg }
+
+        Dropdown {
+          width: parent.width
+          label: strings.t("field.audio")
+          value: root.audioSource
+          options: root.audioOptions
+          enabled: !root.isActive
+          foreground: root.fg
+          fontFamily: root.ff
+          onChanged: function(v) {
+            root.audioSource = v
+            root.audioLabel = Model.labelFor(root.audioOptions, v)
+            root.saveSettings()
+          }
+        }
+
+        PanelSeparator { foreground: root.fg }
+
+        // -- Stream settings (OBS: Settings → Stream) --------------------------
+        Item {
+          width: parent.width
+          height: Math.max(settingsHeader.implicitHeight, editButton.implicitHeight)
+
+          PanelSectionHeader {
+            id: settingsHeader
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            text: strings.t("section.settings")
+            foreground: root.fg
+          }
 
           Button {
-            width: parent.width
-            text: (root.outgoingExpanded ? "▾ " : "▸ ") + strings.t("section.sendOrRecord")
-            bordered: true
-            foreground: root.fg
-            onClicked: root.outgoingExpanded = !root.outgoingExpanded
-          }
-
-          Column {
-            visible: root.outgoingExpanded
-            width: parent.width
-            spacing: Style.space(10)
-
-            Row {
-              width: parent.width
-              spacing: Style.space(6)
-
-              Repeater {
-                model: [
-                  { id: "rtmp", label: strings.t("kind.rtmp") },
-                  { id: "srt", label: strings.t("kind.srt") },
-                  { id: "icecast", label: strings.t("kind.icecast") },
-                  { id: "file", label: strings.t("kind.file") }
-                ]
-                delegate: Button {
-                  required property var modelData
-                  width: (panelColumn.width - Style.space(18)) / 4
-                  text: modelData.label
-                  bordered: true
-                  selected: root.destKind === modelData.id
-                  enabled: !root.isActive
-                  foreground: root.fg
-                  onClicked: {
-                    root.destKind = modelData.id
-                    root.saveSettings()
-                  }
-                }
-              }
-            }
-
-            Text {
-              textFormat: Text.PlainText
-              text: root.destKind === "file" ? strings.t("field.file") : strings.t("field.server")
-              color: Qt.darker(root.fg, 1.45)
-              font.family: root.ff
-              font.pixelSize: root.fonts.caption
-            }
-
-            Row {
-              width: parent.width
-              spacing: Style.space(6)
-
-              TextField {
-                width: parent.width - (copyUrl.visible ? copyUrl.width + parent.spacing : 0)
-                text: (root.isActive || root.busy) && root.destKind !== "file" ? "" : root.destTarget
-                placeholderText: (root.isActive || root.busy) && root.destKind !== "file"
-                  ? "••••"
-                  : root.destKind === "rtmp" ? strings.t("placeholder.rtmp")
-                  : root.destKind === "srt" ? strings.t("placeholder.srt")
-                  : root.destKind === "icecast" ? strings.t("placeholder.icecast")
-                  : strings.t("placeholder.file")
-                enabled: !root.isActive && !root.busy
-                foreground: root.fg
-                Accessible.name: root.destKind === "file" ? strings.t("field.file") : strings.t("field.server")
-                onTextEdited: root.destTarget = text
-                onEditingFinished: root.saveSettings()
-              }
-
-              CopyButton {
-                id: copyUrl
-                visible: root.destKind !== "file"
-                value: root.destTarget
-                label: strings.t("action.copyUrl")
-              }
-            }
-
-            SecretField {
-              visible: root.destKind === "rtmp" || root.destKind === "srt"
-              width: parent.width
-              secret: root.destKind === "rtmp" ? root.destKey : root.srtPassphrase
-              label: root.destKind === "rtmp" ? strings.t("field.key") : strings.t("field.passphrase")
-              onEdited: function(value) {
-                if (root.destKind === "rtmp") root.destKey = value
-                else root.srtPassphrase = value
-              }
-            }
-
-            // Icecast mount, user, password
-            Column {
-              visible: root.destKind === "icecast"
-              width: parent.width
-              spacing: Style.space(6)
-
-              Row {
-                width: parent.width
-                spacing: Style.space(6)
-
-                TextField {
-                  width: (parent.width - Style.space(6)) / 2
-                  text: root.destMount
-                  placeholderText: strings.t("placeholder.mount")
-                  enabled: !root.isActive
-                  foreground: root.fg
-                  onTextEdited: root.destMount = text
-                  onEditingFinished: root.saveSettings()
-                }
-                TextField {
-                  width: (parent.width - Style.space(6)) / 2
-                  text: root.destUser
-                  placeholderText: strings.t("placeholder.user")
-                  enabled: !root.isActive
-                  foreground: root.fg
-                  onTextEdited: root.destUser = text
-                  onEditingFinished: root.saveSettings()
-                }
-              }
-
-              SecretField {
-                width: parent.width
-                secret: root.destPassword
-                label: strings.t("field.password")
-                onEdited: function(value) { root.destPassword = value }
-              }
+            id: editButton
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            text: root.settingsOpen ? strings.t("action.done") : strings.t("action.edit")
+            enabled: !root.isActive && (!root.settingsOpen || root.ready)
+            onClicked: {
+              root.settingsOpen = !root.settingsOpen
+              if (!root.settingsOpen) { root.saveSettings(); root.saveSecrets() }
             }
           }
         }
 
+        // Closed: where it streams to, with the copy buttons at hand.
         Column {
-          visible: root.localTab
+          visible: !root.settingsOpen
           width: parent.width
-          spacing: Style.space(10)
-
-          PanelSectionHeader { text: strings.t("local.section"); foreground: root.fg }
+          spacing: Style.space(6)
 
           Text {
             width: parent.width
+            elide: Text.ElideMiddle
             textFormat: Text.PlainText
-            elide: Text.ElideRight
-            text: root.localEndpoint ? root.localEndpoint.url : strings.t("local.loading")
+            text: root.destTarget !== ""
+              ? strings.t("summary.target").arg(Model.labelFor(root.kindOptions, root.destKind)).arg(Model.displayTarget(root.destKind, root.destTarget))
+              : root.missingText()
             color: root.fg
             font.family: root.ff
             font.pixelSize: root.fonts.body
           }
 
           Row {
-            width: parent.width
+            visible: root.destKind !== "file" && root.destTarget !== ""
             spacing: Style.space(6)
 
+            CopyButton { value: root.destTarget; label: strings.t("action.copyUrl") }
             CopyButton {
-              value: root.localEndpoint ? root.localEndpoint.url : ""
-              label: strings.t("action.copyUrl")
-            }
-
-            CopyButton {
-              value: root.localEndpoint ? root.localEndpoint.key : ""
-              label: strings.t("action.copySecret")
+              visible: root.destKind === "rtmp"
+              value: root.destKey
+              label: strings.t("action.copyKey")
             }
           }
+        }
 
-          Button {
+        // Open: the fields.
+        Column {
+          visible: root.settingsOpen
+          width: parent.width
+          spacing: Style.space(10)
+
+          ButtonGroup {
             width: parent.width
-            text: root.localServerReady ? strings.t("local.stop")
-              : localServerProc.running ? strings.t("local.starting") : strings.t("local.start")
-            bordered: true
-            enabled: !!root.localEndpoint && !root.busy && !root.isActive && (!localServerProc.running || root.localServerReady)
+            options: root.kindOptions
+            value: root.destKind
             foreground: root.fg
-            onClicked: {
-              root.errorMessage = ""
-              localServerProc.running = !localServerProc.running
+            fontFamily: root.ff
+            enabled: !root.isActive
+            onChanged: function(v) {
+              root.destKind = v
+              root.saveSettings()
             }
           }
-        }
 
-        // Keep the stop control available on either tab whenever a stream is active.
-        Button {
-          visible: root.localTab || root.outgoingExpanded || root.busy || root.isActive
-          width: parent.width
-          text: root.busy ? root.actionMessage
-            : root.isActive ? strings.t("action.stop")
-            : root.localTab ? strings.t("local.publish") : strings.t("action.goLive")
-          bordered: true
-          active: root.isActive
-          enabled: !root.busy && (root.isActive || !root.localTab || root.localServerReady)
-          foreground: root.isActive ? Commons.Color.urgent : root.fg
-          onClicked: if (root.isActive) root.stopBroadcast(); else root.startBroadcast()
-        }
-
-        Rectangle {
-          id: previewDisplay
-          property Item frontFrame: null
-
-          function showFrame(data) {
-            const back = frontFrame === frameA ? frameB : frameA
-            if (back.status !== Image.Loading) back.source = "data:image/jpeg;base64," + data
+          Field {
+            label: root.destKind === "file" ? strings.t("field.file") : strings.t("field.server")
+            value: root.destTarget
+            copyable: root.destKind !== "file"
+            placeholder: root.destKind === "srt" ? strings.t("placeholder.srt")
+              : root.destKind === "icecast" ? strings.t("placeholder.icecast")
+              : root.destKind === "file" ? strings.t("placeholder.file")
+              : strings.t("placeholder.rtmp")
+            onEdited: function(v) { root.destTarget = v }
+            onFinished: root.saveSettings()
           }
 
-          function clearFrames() {
-            frontFrame = null
-            frameA.source = ""
-            frameB.source = ""
+          Field {
+            visible: root.destKind === "rtmp"
+            label: strings.t("field.key")
+            value: root.destKey
+            secret: true
+            placeholder: strings.t("placeholder.key")
+            onEdited: function(v) { root.destKey = v; saveSecretsSoon.restart() }
           }
 
-          visible: root.localTab && root.localServerReady
-          width: parent.width
-          height: width * 9 / 16
-          color: "#101010"
-          radius: Style.cornerRadius
-          clip: true
-
-          Accessible.name: strings.t("local.preview")
-
-          Image {
-            id: frameA
-            anchors.fill: parent
-            visible: previewDisplay.frontFrame === frameA
-            asynchronous: true
-            cache: false
-            fillMode: Image.PreserveAspectFit
-            onStatusChanged: if (status === Image.Ready && root.previewWanted) previewDisplay.frontFrame = frameA
+          Field {
+            visible: root.destKind === "srt"
+            label: strings.t("field.passphrase")
+            value: root.srtPassphrase
+            secret: true
+            copyable: false
+            onEdited: function(v) { root.srtPassphrase = v; saveSecretsSoon.restart() }
           }
 
-          Image {
-            id: frameB
-            anchors.fill: parent
-            visible: previewDisplay.frontFrame === frameB
-            asynchronous: true
-            cache: false
-            fillMode: Image.PreserveAspectFit
-            onStatusChanged: if (status === Image.Ready && root.previewWanted) previewDisplay.frontFrame = frameB
+          Row {
+            visible: root.destKind === "icecast"
+            width: parent.width
+            spacing: Style.space(8)
+
+            Field {
+              width: (parent.width - parent.spacing) / 2
+              label: strings.t("field.mount")
+              value: root.destMount
+              copyable: false
+              placeholder: "patch"
+              onEdited: function(v) { root.destMount = v }
+              onFinished: root.saveSettings()
+            }
+            Field {
+              width: (parent.width - parent.spacing) / 2
+              label: strings.t("field.user")
+              value: root.destUser
+              copyable: false
+              placeholder: "source"
+              onEdited: function(v) { root.destUser = v }
+              onFinished: root.saveSettings()
+            }
           }
 
-          Text {
-            visible: previewDisplay.frontFrame === null
-            anchors.centerIn: parent
-            width: parent.width - Style.space(16)
-            horizontalAlignment: Text.AlignHCenter
+          Field {
+            visible: root.destKind === "icecast"
+            label: strings.t("field.password")
+            value: root.destPassword
+            secret: true
+            copyable: false
+            onEdited: function(v) { root.destPassword = v; saveSecretsSoon.restart() }
+          }
+
+          Caption {
+            width: parent.width
             wrapMode: Text.WordWrap
-            textFormat: Text.PlainText
-            text: strings.t("local.previewWaiting")
-            color: "#e5e5e5"
-            font.family: root.ff
-            font.pixelSize: root.fonts.caption
+            text: root.destKind === "srt" ? strings.t("hint.srt")
+              : root.destKind === "icecast" ? strings.t("hint.icecast")
+              : root.destKind === "file" ? strings.t("hint.file")
+              : strings.t("hint.rtmp")
           }
         }
       }

@@ -1,50 +1,54 @@
 # Patch Streamer
 
-An Omarchy bar widget for streaming a Wayland display and PipeWire audio. It
-runs the same broadcast engine as Patch and can also run with the standalone
-`patch-streamer` binary.
+Go live from the Omarchy bar without OBS. Patch Streamer sends a display, the
+virtual `STREAM` display or Patch's Performer or Visualiser, with PipeWire
+audio, to any RTMP/RTMPS service (X, YouTube, Twitch…), an SRT listener, an
+Icecast server or a file. It runs the same broadcast engine as Patch's
+Broadcast Unit (`patch-streamer`, from `crates/patch-broadcast`).
+
+## Use
+
+Open the widget. It reads top to bottom the way you run a stream:
+
+1. **Preview and level**: a live picture of what will be sent and the sound
+   level, before and during the stream.
+2. **Go Live / End stream**, with the time on air, dropouts and data sent.
+3. **Picture**: the source (a display, `STREAM`, Performer, Visualiser or no
+   picture) and the quality. With `STREAM` chosen, turn the virtual display on
+   or off and arrange its windows here.
+4. **Sound**: the audio source.
+5. **Stream settings**: the same as OBS's *Settings → Stream*. Paste the
+   **Server URL** and **Stream key** your streaming service gives you, once.
+   They are remembered; **Copy URL** and **Copy key** copy them again.
+
+## Privacy
+
+The stream key, SRT passphrase and Icecast password are never shown, so an
+open popup on stream can't leak them. They are saved in
+`$XDG_STATE_HOME/patch-streamer/secrets.json` (default
+`~/.local/state/patch-streamer/`) with mode 0600, never in the settings file,
+and are handed to the engine through its environment, not its command line.
+
+The preview and level meter run only while the popup is open.
 
 ## Requirements
 
 - Omarchy 4.6 with Hyprland and PipeWire.
-- `patch-streamer` from a [Patch release kit](https://github.com/novuon/patch-releases/releases)
-  that includes the binary. Copy the kit's `bin/patch-streamer` into `~/.local/bin/`.
-- FFmpeg, `pactl`, `parec`, Python 3 and `wl-copy` (from `wl-clipboard`).
-- [MediaMTX](https://github.com/bluenviron/mediamtx) 1.22 or later for the local
-  RTMP server. Put it on PATH or in `~/.local/bin/`.
+- `patch-streamer` 0.8.11 or later in `~/.local/bin/` or on PATH: copy
+  `bin/patch-streamer` from a [Patch release kit](https://github.com/novuon/patch-releases/releases).
+  The full Patch app is optional.
+- FFmpeg, `grim`, `pactl`, `parec`, Python 3 and `wl-copy` (from `wl-clipboard`).
 
 ## Install
 
 ```sh
 omarchy plugin add https://github.com/novuon/omarchy-patch-streamer.git --enable
-omarchy bar put patch.streamer --section right
 ```
 
-## Use
-
-- **STREAM** lets you toggle the virtual display and choose video and audio
-  sources. Performer and Visualiser sources require those windows in Patch.
-  Expand **Send or record** to send to an RTMP, SRT or Icecast destination or
-  record a file.
-- **Local server** lets you start the server, copy the URL and masked secret,
-  stream to it, and see a muted video preview. If a reader takes a single
-  URL, append `/<stream-key>` to the server URL.
-
-The local server listens on TCP port 1935. Clients with the key can read the
-feed. RTMP is unencrypted, so use the local endpoint with clients on trusted
-networks. The key is stored with mode 0600 under
-`$XDG_STATE_HOME/patch-streamer/local-rtmp.key`, which defaults to
-`~/.local/state/patch-streamer/local-rtmp.key`.
+From a Patch release kit, copy `plugins/patch.streamer` to
+`~/.config/omarchy/plugins/` and run `omarchy bar put patch.streamer --section right`.
 
 ## Remove
 
-Stop the broadcast and local server in the widget, then run
-`omarchy plugin remove patch.streamer`. The app and its configuration can be
-used independently of the widget.
-
-## Validate
-
-```sh
-omarchy plugin validate .
-node --test
-```
+End any stream, then run `omarchy plugin remove patch.streamer`. To forget the
+saved keys too: `rm -r ~/.local/state/patch-streamer ~/.config/patch-streamer`.

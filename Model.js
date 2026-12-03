@@ -148,7 +148,7 @@ function buildStartPayload(form) {
     mount: String(form.mount || "patch"),
     user: String(form.user || "source"),
     password: String(form.password || ""),
-    key: String(form.key || ""),
+    key: String(form.key || "").trim(),
     codec: isVideoKind ? "aac" : String(form.codec || "opus"),
     bitrate: Number(form.bitrate) || 128,
     rate: Number(form.rate) || 48000,
@@ -170,4 +170,45 @@ function lastErrorLine(stderrText) {
     if (line.length > 0) return line.slice(0, 240);
   }
   return "";
+}
+
+var KINDS = ["rtmp", "srt", "icecast", "file"];
+
+function validKind(kind) {
+  return KINDS.indexOf(String(kind)) >= 0;
+}
+
+// What is still missing before Go Live: "" when ready, else "server",
+// "key" or "file". An RTMP stream needs the stream key (OBS asks for it
+// too) unless the key is already part of the URL the service gave.
+function missingSetting(kind, target, key) {
+  var t = String(target || "").trim();
+  if (kind === "file") return t === "" ? "file" : "";
+  if (t === "") return "server";
+  if (kind === "rtmp" && String(key || "").trim() === "") {
+    var path = t.replace(/^[a-z]+:\/\/[^\/]*/i, "");
+    // rtmp://host/app has one path part; rtmp://host/app/key has two.
+    if (path.split("/").filter(function(p) { return p !== ""; }).length < 2) return "key";
+  }
+  return "";
+}
+
+function labelFor(options, value) {
+  if (Array.isArray(options)) {
+    for (var i = 0; i < options.length; i++) {
+      if (options[i] && options[i].value === value) return String(options[i].label);
+    }
+  }
+  return String(value || "");
+}
+
+// The destination without credentials: host (and path) only, never a user,
+// password, query or the key part of a URL.
+function displayTarget(kind, target) {
+  var t = String(target || "").trim();
+  if (kind === "file") return t.slice(0, 200);
+  var m = t.match(/^([a-z]+):\/\/(?:[^@\/]*@)?([^\/?#]+)(\/[^?#]*)?/i);
+  if (!m) return "";
+  var path = (m[3] || "").split("/").filter(function(p) { return p !== ""; });
+  return m[2] + (path.length > 0 ? "/" + path[0] : "");
 }

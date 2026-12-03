@@ -41,3 +41,36 @@ test("RTMP configuration sends the selected video and audio sources", () => {
   assert.equal(payload.key, "fixture");
   assert.equal(payload.codec, "aac");
 });
+
+test("Go Live needs the server URL and, for RTMP, the stream key", () => {
+  assert.equal(model.missingSetting("rtmp", "", ""), "server");
+  assert.equal(model.missingSetting("rtmp", "rtmps://de.pscp.tv:443/x", ""), "key");
+  assert.equal(model.missingSetting("rtmp", "rtmps://de.pscp.tv:443/x", "k"), "");
+  assert.equal(model.missingSetting("rtmp", "rtmp://host/live/streamkey", ""), "");
+  assert.equal(model.missingSetting("srt", "srt://host:9000", ""), "");
+  assert.equal(model.missingSetting("file", "", ""), "file");
+});
+
+test("the destination summary never shows credentials", () => {
+  assert.equal(model.displayTarget("rtmp", "rtmps://de.pscp.tv:443/x"), "de.pscp.tv:443/x");
+  assert.equal(model.displayTarget("rtmp", "rtmp://user:pw@host/live/secretkey?token=1"), "host/live");
+  assert.equal(model.displayTarget("srt", "srt://host:9000?passphrase=secret"), "host:9000");
+});
+
+test("the stream key is trimmed and never written to settings", () => {
+  const payload = model.buildStartPayload({ kind: "rtmp", target: " rtmps://a/x ", key: " k \n" });
+  assert.equal(payload.key, "k");
+  assert.equal(payload.target, "rtmps://a/x");
+  const panel = read(manifest.entryPoints.barWidget);
+  const save = panel.slice(panel.indexOf("function saveSettings"), panel.indexOf("function saveSecrets"));
+  assert.ok(!/destKey|srtPassphrase|destPassword/.test(save));
+});
+
+test("translations exist for every destination kind", () => {
+  const translations = JSON.parse(read("i18n/en.json"));
+  for (const kind of ["rtmp", "srt", "icecast", "file"]) {
+    for (const prefix of ["kind", "placeholder", "hint"]) {
+      assert.ok(Object.hasOwn(translations, `${prefix}.${kind}`), `${prefix}.${kind}`);
+    }
+  }
+});
