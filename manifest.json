@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "patch.streamer",
   "name": "Patch Streamer",
-  "version": "1.0.0",
+  "version": "0.1.0",
   "author": "patch",
   "description": "OBS-free Wayland + PipeWire live streamer for RTMP, SRT, Icecast, and File with virtual STREAM display toggle.",
   "kinds": [
