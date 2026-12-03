@@ -1,0 +1,173 @@
+.pragma library
+
+var MAX_JSON_BYTES = 262144;
+
+// Neutralize HTML/markup-shaped characters before passing dynamic text into
+// Omarchy-owned components whose internal Text.textFormat cannot be set.
+function plainText(value) {
+  if (value === null || value === undefined) return "";
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .slice(0, 512);
+}
+
+function parseJson(text) {
+  if (!text || text.length > MAX_JSON_BYTES) return null;
+  var trimmed = String(text).trim();
+  if (!trimmed) return null;
+  try {
+    return JSON.parse(trimmed);
+  } catch (e) {
+    return null;
+  }
+}
+
+function formatClock(seconds) {
+  var s = Math.max(0, Math.floor(Number(seconds) || 0));
+  var h = Math.floor(s / 3600);
+  var m = Math.floor((s % 3600) / 60);
+  var sec = s % 60;
+  var pad = function(n) { return n < 10 ? "0" + n : String(n); };
+  return pad(h) + ":" + pad(m) + ":" + pad(sec);
+}
+
+function formatMegabytes(bytes) {
+  var b = Number(bytes) || 0;
+  return (b / 1000000).toFixed(1);
+}
+
+function ampToDb(amp) {
+  var a = Number(amp) || 0;
+  if (a <= 0.0001) return "-∞";
+  var db = 20 * Math.log(a) / Math.LN10;
+  if (!isFinite(db)) return "-∞";
+  return db.toFixed(1);
+}
+
+function ampToMeter(amp) {
+  var a = Number(amp) || 0;
+  if (a <= 0.0001) return 0.0;
+  var db = 20 * Math.log(a) / Math.LN10;
+  if (!isFinite(db)) return 0.0;
+  // Map -60 dB .. 0 dB to 0.0 .. 1.0
+  var norm = (db + 60.0) / 60.0;
+  return Math.max(0.0, Math.min(1.0, norm));
+}
+
+function statusState(st) {
+  if (!st || typeof st !== "object") return "offline";
+  var s = String(st.state || "offline");
+  if (s === "live" || s === "connecting" || s === "reconnecting" || s === "error") return s;
+  if (s === "offline" && st.outcome && st.outcome.error) return "error";
+  return "offline";
+}
+
+function isActive(st) {
+  var s = statusState(st);
+  return s === "live" || s === "connecting" || s === "reconnecting";
+}
+
+function statusNote(st) {
+  if (!st || typeof st !== "object") return "";
+  if (st.error) return String(st.error).slice(0, 240);
+  if (st.note) return String(st.note).slice(0, 240);
+  if (st.state === "offline" && st.outcome && st.outcome.error) {
+    return String(st.outcome.error).slice(0, 240);
+  }
+  return "";
+}
+
+function buildVideoOptions(monitors, streamLabel, monitorTpl, performerLabel, visualiserLabel, noneLabel) {
+  var opts = [];
+  var seenStream = false;
+  if (Array.isArray(monitors)) {
+    for (var i = 0; i < monitors.length; i++) {
+      var m = monitors[i];
+      if (!m || !m.name) continue;
+      var name = String(m.name);
+      if (name === "STREAM") {
+        seenStream = true;
+        opts.unshift({ value: "output:STREAM", label: streamLabel });
+      } else {
+        var label = monitorTpl
+          .replace("%1", name)
+          .replace("%2", String(m.width || 0))
+          .replace("%3", String(m.height || 0));
+        opts.push({ value: "output:" + name, label: label });
+      }
+    }
+  }
+  if (!seenStream) {
+    opts.unshift({ value: "output:STREAM", label: streamLabel });
+  }
+  opts.push({ value: "performer", label: performerLabel });
+  opts.push({ value: "visualiser", label: visualiserLabel });
+  opts.push({ value: "none", label: noneLabel });
+  return opts;
+}
+
+function buildAudioOptions(sources) {
+  var opts = [];
+  if (Array.isArray(sources)) {
+    for (var i = 0; i < sources.length; i++) {
+      var s = sources[i];
+      if (!s || !s.source) continue;
+      opts.push({ value: String(s.source), label: String(s.label || s.source) });
+    }
+  }
+  if (opts.length === 0) {
+    opts.push({ value: "device:patch.engine.program", label: "Program · Patch engine" });
+  }
+  return opts;
+}
+
+function defaultAudioValue(sources) {
+  if (Array.isArray(sources)) {
+    for (var i = 0; i < sources.length; i++) {
+      if (sources[i] && sources[i].default && sources[i].source) {
+        return String(sources[i].source);
+      }
+    }
+    if (sources.length > 0 && sources[0] && sources[0].source) {
+      return String(sources[0].source);
+    }
+  }
+  return "device:patch.engine.program";
+}
+
+function buildStartPayload(form) {
+  var kind = String(form.kind || "rtmp");
+  var isVideoKind = (kind === "rtmp" || kind === "srt");
+  var payload = {
+    kind: kind,
+    target: String(form.target || "").trim(),
+    source: String(form.source || ""),
+    label: String(form.sourceLabel || form.source || "Audio"),
+    mount: String(form.mount || "patch"),
+    user: String(form.user || "source"),
+    password: String(form.password || ""),
+    key: String(form.key || ""),
+    codec: isVideoKind ? "aac" : String(form.codec || "opus"),
+    bitrate: Number(form.bitrate) || 128,
+    rate: Number(form.rate) || 48000,
+    channels: 2,
+    name: "Patch Streamer",
+    picture: isVideoKind ? String(form.picture || "output:STREAM") : "none"
+  };
+  if (isVideoKind && form.preset) {
+    payload.video_preset = String(form.preset);
+  }
+  return payload;
+}
+
+function lastErrorLine(stderrText) {
+  if (!stderrText) return "";
+  var lines = String(stderrText).trim().split(/\r?\n/);
+  for (var i = lines.length - 1; i >= 0; i--) {
+    var line = lines[i].trim();
+    if (line.length > 0) return line.slice(0, 240);
+  }
+  return "";
+}

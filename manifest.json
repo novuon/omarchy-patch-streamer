@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "patch.streamer",
+  "name": "Patch Streamer",
+  "version": "1.0.0",
+  "author": "patch",
+  "description": "OBS-free Wayland + PipeWire live streamer for RTMP, SRT, Icecast, and File with virtual STREAM display toggle.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Patch Streamer",
+    "description": "Stream a Wayland display or Patch visuals directly to RTMP, SRT, Icecast, or File without OBS",
+    "category": "Media",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  },
+  "license": "MIT"
+}
