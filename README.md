@@ -34,6 +34,7 @@ Arrow keys nudge 8 px, Shift 1 px, Ctrl resizes.
 height and only the 1920×1080 below it is sent. Patch windows on STREAM show
 their picture alone, without header and key hints, and get them back when they
 leave STREAM. The setting is remembered and put back when STREAM comes on.
+`omarchy-shell patch.streamer.arranger cleanToggle` switches it from a key.
 
 ## Privacy
 

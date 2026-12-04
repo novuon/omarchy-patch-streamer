@@ -44,17 +44,36 @@ Item {
   property string snapshotKey: ""
 
   readonly property bool online: arr.mon !== null
-  readonly property var res: arr.mon && Array.isArray(arr.mon.reserved) ? arr.mon.reserved : [0, 0, 0, 0]
-  // Clean screen: STREAM is taller by the bar, and only 1920×1080 below it goes out.
-  readonly property bool clean: arr.online
-    && (arr.res[0] + arr.res[1] + arr.res[2] + arr.res[3]) > 0
-    && arr.mon.width === 1920 + arr.res[0] + arr.res[2]
-    && arr.mon.height === 1080 + arr.res[1] + arr.res[3]
-  readonly property var crop: arr.clean ? ({ x: arr.res[0], y: arr.res[1], w: 1920, h: 1080 }) : null
-  readonly property int canvasW: arr.clean ? 1920 : (arr.online ? arr.mon.width : 1920)
-  readonly property int canvasH: arr.clean ? 1080 : (arr.online ? arr.mon.height : 1080)
-  readonly property int ox: arr.online ? arr.mon.x + (arr.clean ? arr.res[0] : 0) : 0
-  readonly property int oy: arr.online ? arr.mon.y + (arr.clean ? arr.res[1] : 0) : 0
+  // Clean screen: STREAM is larger by the bars, and only the crop the engine
+  // streams (written by `patch-streamer stream-display clean on`) goes out.
+  property var cropFile: null
+  readonly property var crop: arr.cropFor(arr.mon)
+  readonly property bool clean: arr.crop !== null
+  readonly property int canvasW: arr.clean ? arr.crop.w : (arr.online ? arr.mon.width : 1920)
+  readonly property int canvasH: arr.clean ? arr.crop.h : (arr.online ? arr.mon.height : 1080)
+  readonly property int ox: arr.online ? arr.mon.x + (arr.clean ? arr.crop.x : 0) : 0
+  readonly property int oy: arr.online ? arr.mon.y + (arr.clean ? arr.crop.y : 0) : 0
+
+  // The crop counts only while STREAM can hold it (a Hyprland reload resets STREAM).
+  function cropFor(m) {
+    const c = arr.cropFile
+    if (!m || !c) return null
+    return c.x + c.w <= m.width && c.y + c.h <= m.height ? c : null
+  }
+
+  FileView {
+    id: cleanFile
+    path: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/omarchy-patch/stream-clean.json"
+    printErrors: false
+    onLoaded: {
+      try {
+        const c = JSON.parse(cleanFile.text())
+        const ok = ["x", "y", "w", "h"].every(k => Number.isInteger(c[k]) && c[k] >= 0) && c.w > 0 && c.h > 0
+        arr.cropFile = ok ? { x: c.x, y: c.y, w: c.w, h: c.h } : null
+      } catch (e) { arr.cropFile = null }
+    }
+    onLoadFailed: arr.cropFile = null
+  }
   readonly property int wsId: arr.online && arr.mon.activeWorkspace ? arr.mon.activeWorkspace.id : -9999
 
   function validAddress(a) { return /^0x[0-9a-fA-F]{1,16}$/.test(String(a || "")) }
@@ -71,8 +90,9 @@ Item {
     const onStream = []
     const others = []
     const ws = m && m.activeWorkspace ? m.activeWorkspace.id : -9999
-    const x0 = m ? m.x + (arr.cleanFor(m) ? m.reserved[0] : 0) : 0
-    const y0 = m ? m.y + (arr.cleanFor(m) ? m.reserved[1] : 0) : 0
+    const c = arr.cropFor(m)
+    const x0 = m ? m.x + (c ? c.x : 0) : 0
+    const y0 = m ? m.y + (c ? c.y : 0) : 0
     const tops = Hyprland.toplevels.values
     for (let i = 0; i < tops.length; i++) {
       const c = tops[i].lastIpcObject
@@ -81,7 +101,8 @@ Item {
       if (!c.workspace || c.workspace.id === undefined) continue
       const title = String(c.title || c["class"] || "").slice(0, 160)
       if (c.workspace.id === ws) {
-        if (!Array.isArray(c.at) || !Array.isArray(c.size)) continue
+        // Hyprland's lists arrive as sequences, not JS arrays: check by length.
+        if (!c.at || !c.size || c.at.length !== 2 || c.size.length !== 2) continue
         onStream.push({
           address: c.address, title: title, app: String(c["class"] || ""),
           x: c.at[0] - x0, y: c.at[1] - y0, w: c.size[0], h: c.size[1],
@@ -95,7 +116,7 @@ Item {
       }
     }
     others.sort((a, b) => a.ws.localeCompare(b.ws, undefined, { numeric: true }) || a.title.localeCompare(b.title))
-    const key = JSON.stringify([m, onStream, others])
+    const key = JSON.stringify([m, c, onStream, others])
     if (key === arr.snapshotKey) return
     arr.snapshotKey = key
     arr.mon = m
@@ -111,12 +132,8 @@ Item {
     if (arr.selected !== "" && !arr.findWin(arr.selected)) arr.selected = ""
   }
 
-  function cleanFor(m) {
-    const r = Array.isArray(m.reserved) ? m.reserved : [0, 0, 0, 0]
-    return (r[0] + r[1] + r[2] + r[3]) > 0 && m.width === 1920 + r[0] + r[2] && m.height === 1080 + r[1] + r[3]
-  }
-
   function refresh() {
+    cleanFile.reload()
     arr.snapshot()
     Hyprland.refreshToplevels()
     Hyprland.refreshMonitors()
@@ -536,6 +553,7 @@ Item {
             screenName: "STREAM"
             crop: arr.crop
             live: arr.shown
+            paused: arr.panel !== null && arr.panel.captureHold
           }
 
           // Grid lines.
@@ -564,7 +582,7 @@ Item {
               ctx.strokeStyle = "rgba(255,255,255,0.12)"
               ctx.lineWidth = 1
               ctx.beginPath()
-              const s = view.scale
+              const s = view.zoom
               for (let x = 64; x < arr.canvasW; x += 64) { ctx.moveTo(Math.round(x * s) + 0.5, 0); ctx.lineTo(Math.round(x * s) + 0.5, height) }
               for (let y = 64; y < arr.canvasH; y += 64) { ctx.moveTo(0, Math.round(y * s) + 0.5); ctx.lineTo(width, Math.round(y * s) + 0.5) }
               ctx.stroke()
@@ -580,10 +598,10 @@ Item {
               readonly property var r: w ? arr.rectOf(w) : null
               readonly property bool isSelected: w !== null && w.address === arr.selected
               visible: r !== null
-              x: r ? view.picX + r.x * view.scale : 0
-              y: r ? view.picY + r.y * view.scale : 0
-              width: r ? r.w * view.scale : 0
-              height: r ? r.h * view.scale : 0
+              x: r ? view.picX + r.x * view.zoom : 0
+              y: r ? view.picY + r.y * view.zoom : 0
+              width: r ? r.w * view.zoom : 0
+              height: r ? r.h * view.zoom : 0
               color: isSelected ? Qt.rgba(arr.accent.r, arr.accent.g, arr.accent.b, 0.10) : "transparent"
               border.width: isSelected ? 2 : 1
               border.color: isSelected ? arr.accent : Qt.rgba(1, 1, 1, 0.55)
@@ -637,8 +655,8 @@ Item {
             delegate: Rectangle {
               required property int index
               readonly property var g: arr.guides[index] || ({ v: true, at: 0 })
-              x: g.v ? view.picX + g.at * view.scale : view.picX
-              y: g.v ? view.picY : view.picY + g.at * view.scale
+              x: g.v ? view.picX + g.at * view.zoom : view.picX
+              y: g.v ? view.picY : view.picY + g.at * view.zoom
               width: g.v ? 1 : view.picW
               height: g.v ? view.picH : 1
               color: arr.accent
@@ -661,7 +679,7 @@ Item {
               if (sel) order.push(sel)
               for (let i = arr.streamWins.length - 1; i >= 0; i--)
                 if (arr.streamWins[i] !== sel) order.push(arr.streamWins[i])
-              const s = view.scale
+              const s = view.zoom
               for (const w of order) {
                 const r = arr.rectOf(w)
                 const x0 = r.x * s, y0 = r.y * s, x1 = (r.x + r.w) * s, y1 = (r.y + r.h) * s
@@ -697,7 +715,7 @@ Item {
                 cursorShape = shapeFor(h ? h.mode : "")
                 return
               }
-              const d = arr.drag, s = view.scale
+              const d = arr.drag, s = view.zoom
               const dx = (m.x - d.px) / s, dy = (m.y - d.py) / s
               const r = { address: d.address, x: d.start.x, y: d.start.y, w: d.start.w, h: d.start.h }
               if (d.mode === "move") { r.x += dx; r.y += dy }

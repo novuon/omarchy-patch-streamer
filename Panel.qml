@@ -185,8 +185,11 @@ Panel {
   function toggleStreamDisplay() {
     if (root.streamBusy || streamToggleProc.running) return
     root.streamBusy = true
-    streamToggleProc.running = true
+    root.holdCapture()
+    streamToggleStart.restart()
   }
+
+  Timer { id: streamToggleStart; interval: 150; onTriggered: streamToggleProc.running = true }
 
   function startBroadcast() {
     if (root.busy || root.isActive) return
@@ -453,10 +456,44 @@ Panel {
   }
 
   function applyClean() {
-    if (cleanProc.running) { cleanAgain.restart(); return }
+    if (cleanProc.running || cleanStart.running) { cleanAgain.restart(); return }
     root.cleanBusy = true
+    root.holdCapture()
     cleanProc.command = [root.cli, "stream-display", "clean", root.cleanWanted ? "on" : "off"]
-    cleanProc.running = true
+    cleanStart.restart()
+  }
+
+  Timer { id: cleanStart; interval: 150; onTriggered: cleanProc.running = true }
+
+  // Quickshell aborts the whole shell when a display changes size under one
+  // of its live captures. Every live picture of STREAM is dropped first, and
+  // made again once the change has settled.
+  property bool captureHold: false
+
+  function holdCapture() {
+    root.captureHold = true
+    captureRelease.restart()
+  }
+
+  Timer {
+    id: captureRelease
+    interval: 700
+    onTriggered: {
+      if (cleanProc.running || cleanStart.running || streamToggleProc.running || streamToggleStart.running) restart()
+      else root.captureHold = false
+    }
+  }
+
+  // Changes made elsewhere (a Hyprland reload resets STREAM's size, STREAM
+  // turned on or off): drop the pictures as soon as Hyprland says so.
+  Connections {
+    target: Hyprland
+    function onRawEvent(event) {
+      const name = event.name
+      if (name === "configreloaded" || name === "monitoraddedv2" || name === "monitorremovedv2"
+          || name === "monitoradded" || name === "monitorremoved")
+        root.holdCapture()
+    }
   }
 
   Timer { id: cleanAgain; interval: 300; onTriggered: root.applyClean() }
@@ -492,7 +529,8 @@ Panel {
   }
 
   // The arranger opens by `omarchy-shell patch.streamer.arranger toggle`
-  // (Super+Alt+V) or from the popup, always in the same bar's copy.
+  // (Super+Alt+V) or from the popup, always in the same bar's copy;
+  // `... cleanToggle` switches the clean screen.
   property bool arrangerOpen: false
   property bool arrangerLoaded: false
 
@@ -502,6 +540,7 @@ Panel {
     function toggle(): void { root.arrangerLoaded = true; root.arrangerOpen = !root.arrangerOpen }
     function open(): void { root.arrangerLoaded = true; root.arrangerOpen = true }
     function close(): void { root.arrangerOpen = false }
+    function cleanToggle(): void { root.setClean(!root.cleanWanted) }
   }
 
   function openArranger() {
@@ -703,6 +742,7 @@ Panel {
             screenName: root.previewScreen
             crop: root.previewScreen === "STREAM" ? root.streamCrop : null
             live: root.previewWanted
+            paused: root.captureHold
           }
 
           // Nothing to show: say why, and offer the fix where there is one.
