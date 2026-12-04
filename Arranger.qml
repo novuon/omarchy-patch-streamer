@@ -442,6 +442,72 @@ Item {
     fontSize: Style.font.bodySmall
   }
 
+  // One window in the side lists, the same shape in both: its title (cut
+  // short with an ellipsis), the app underneath, and a short note on the
+  // right (where it sits, or which workspace it would come from).
+  component WindowRow: Rectangle {
+    id: wr
+    property string title: ""
+    property string app: ""
+    property string note: ""
+    property bool selected: false
+    signal clicked()
+    width: parent ? parent.width : 0
+    height: Math.max(Style.spacing.controlHeight, wrText.implicitHeight + Style.space(12))
+    radius: Style.cornerRadius
+    color: wr.selected ? Qt.rgba(arr.fg.r, arr.fg.g, arr.fg.b, 0.14)
+      : wrMouse.containsMouse ? Qt.rgba(arr.fg.r, arr.fg.g, arr.fg.b, 0.07) : "transparent"
+    border.width: 1
+    border.color: Qt.rgba(arr.fg.r, arr.fg.g, arr.fg.b, wr.selected ? 0.55 : 0.18)
+
+    Column {
+      id: wrText
+      anchors.left: parent.left
+      anchors.right: wrNote.left
+      anchors.leftMargin: Style.space(10)
+      anchors.rightMargin: Style.space(10)
+      anchors.verticalCenter: parent.verticalCenter
+      spacing: Style.space(1)
+      Text {
+        width: parent.width
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+        text: wr.title
+        color: arr.fg
+        font.family: arr.ff
+        font.pixelSize: Style.font.bodySmall
+      }
+      Text {
+        width: parent.width
+        visible: wr.app !== "" && wr.app !== wr.title
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+        text: wr.app
+        color: arr.muted
+        font.family: arr.ff
+        font.pixelSize: Style.font.caption
+      }
+    }
+    Text {
+      id: wrNote
+      anchors.right: parent.right
+      anchors.rightMargin: Style.space(10)
+      anchors.verticalCenter: parent.verticalCenter
+      textFormat: Text.PlainText
+      text: wr.note
+      color: arr.muted
+      font.family: arr.ff
+      font.pixelSize: Style.font.caption
+    }
+    MouseArea {
+      id: wrMouse
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onClicked: wr.clicked()
+    }
+  }
+
   FloatingWindow {
     id: win
     title: arr.windowTitle
@@ -840,7 +906,9 @@ Item {
                   font.pixelSize: Style.font.body
                 }
               }
-              ToggleSwitch {
+              OnOff {
+                foreground: arr.fg
+                background: arr.bg
                 id: streamToggle
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
@@ -870,7 +938,9 @@ Item {
                 }
                 Caption { width: parent.width; text: strings.t("clean.caption") }
               }
-              ToggleSwitch {
+              OnOff {
+                foreground: arr.fg
+                background: arr.bg
                 id: cleanToggle
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
@@ -1017,15 +1087,14 @@ Item {
 
             Repeater {
               model: arr.streamWins.length
-              delegate: Button {
+              delegate: WindowRow {
                 required property int index
                 readonly property var w: arr.streamWins[index] || null
                 width: sideColumn.width
-                leftAlign: true
-                text: w ? w.title : ""
+                title: w ? w.title : ""
+                app: w ? w.app : ""
+                note: !w ? "" : w.floating ? strings.t("arranger.floating") : strings.t("arranger.tiled")
                 selected: w !== null && w.address === arr.selected
-                foreground: arr.fg
-                fontSize: Style.font.bodySmall
                 onClicked: if (w) { arr.selected = w.address; keys.forceActiveFocus() }
               }
             }
@@ -1035,15 +1104,13 @@ Item {
 
             Repeater {
               model: arr.online ? arr.otherWins.length : 0
-              delegate: Button {
+              delegate: WindowRow {
                 required property int index
                 readonly property var w: arr.otherWins[index] || null
                 width: sideColumn.width
-                leftAlign: true
-                text: w ? (w.title + "  ·  " + w.ws) : ""
-                tooltipText: strings.t("arranger.sendTip")
-                foreground: arr.fg
-                fontSize: Style.font.bodySmall
+                title: w ? w.title : ""
+                app: w ? w.app : ""
+                note: w ? strings.t("arranger.fromWs").arg(w.ws) : ""
                 onClicked: if (w) arr.sendToStream(w.address)
               }
             }
@@ -1073,7 +1140,9 @@ Item {
                   text: arr.bgActive ? (arr.bgName !== "" ? arr.bgName : strings.t("arranger.bg.on")) : strings.t("arranger.bg.off")
                 }
               }
-              ToggleSwitch {
+              OnOff {
+                foreground: arr.fg
+                background: arr.bg
                 id: bgToggle
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter

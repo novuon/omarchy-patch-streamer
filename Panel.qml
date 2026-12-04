@@ -737,11 +737,12 @@ Panel {
       }
     }
 
-    ToggleSwitch {
+    OnOff {
       id: rowSwitch
       anchors.right: parent.right
       anchors.verticalCenter: parent.verticalCenter
-      cursorRing: false
+      foreground: root.fg
+      background: Commons.Color.popups.background
       checked: row.checked
       busy: row.busy
       interactive: row.interactive
