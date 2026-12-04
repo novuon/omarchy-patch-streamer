@@ -18,7 +18,7 @@
   "preview.displayGone": "This display isn't connected.",
   "section.picture": "Picture",
   "section.sound": "Sound",
-  "section.settings": "Stream settings",
+  "section.settings": "Server and key",
   "streamDisplay.toggle": "STREAM display (1080p60)",
   "streamDisplay.online": {
     "one": "On · %1 window",
@@ -47,7 +47,7 @@
   "placeholder.icecast": "http://host:8000",
   "placeholder.file": "~/Videos/stream.ogg",
   "placeholder.key": "Paste the stream key",
-  "hint.rtmp": "Use the server URL and stream key your streaming service gives you (X, YouTube, Twitch…), the same values you would enter in OBS under Settings → Stream. They are kept on this computer; the key is stored privately and never shown.",
+  "hint.rtmp": "The server URL and stream key your service gives you (X, YouTube, Twitch…): the same values as OBS's Settings → Stream.",
   "hint.srt": "Sends to an SRT listener, for example another computer or a streaming service that accepts SRT.",
   "hint.icecast": "Sends the sound to an Icecast server (internet radio). No picture.",
   "hint.file": "Records the sound to a file on this computer. No picture.",
@@ -63,11 +63,7 @@
   "missing.key": "Add the stream key from your streaming service.",
   "missing.file": "Choose where to save the recording.",
   "action.copy": "Copy",
-  "action.copyUrl": "Copy URL",
-  "action.copyKey": "Copy key",
   "action.copied": "Copied",
-  "action.edit": "Edit",
-  "action.done": "Done",
   "action.goLive": "Go Live",
   "action.record": "Start recording",
   "action.stop": "End stream",
@@ -117,5 +113,12 @@
   "arranger.bg.on": "Running",
   "arranger.bg.off": "Off",
   "arranger.bg.prev": "Previous",
-  "arranger.bg.next": "Next"
+  "arranger.bg.next": "Next",
+  "tab.stream": "Stream",
+  "tab.broadcast": "Broadcast",
+  "section.service": "Service",
+  "summary.to": "Broadcasting to",
+  "action.change": "Change",
+  "broadcast.private": "Saved on this computer. The key is kept private and never shown, so it can't leak on stream.",
+  "broadcast.locked": "End the stream to change these."
 }

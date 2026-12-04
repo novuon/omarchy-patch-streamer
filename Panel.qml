@@ -56,7 +56,9 @@ Panel {
   property string errorMessage: ""
   property bool settingsLoaded: false
   property bool secretsLoaded: false
-  property bool settingsOpen: false
+  // The popup's two tabs: "stream" (see it, go live, picture and sound) and
+  // "broadcast" (where it goes: server URL and stream key, as in OBS).
+  property string tab: "stream"
   property real previewLevel: 0.0
 
   // Saved in settings.json; the secrets go to a separate owner-only file.
@@ -194,7 +196,7 @@ Panel {
   function startBroadcast() {
     if (root.busy || root.isActive) return
     if (!root.ready) {
-      root.settingsOpen = true
+      root.tab = "broadcast"
       return
     }
     root.errorMessage = ""
@@ -347,7 +349,7 @@ Panel {
       root.settingsLoaded = true
       // First run, or nothing set up yet: open the stream settings (once the
       // saved key is known too; settings also load at start, keys never do).
-      if (root.secretsLoaded && !root.ready && !root.isActive) root.settingsOpen = true
+      if (root.secretsLoaded && !root.ready && !root.isActive) root.tab = "broadcast"
     }
   }
 
@@ -367,7 +369,7 @@ Panel {
     }
     onExited: {
       root.secretsLoaded = true
-      if (root.settingsLoaded && !root.ready && !root.isActive) root.settingsOpen = true
+      if (root.settingsLoaded && !root.ready && !root.isActive) root.tab = "broadcast"
     }
   }
 
@@ -586,6 +588,8 @@ Panel {
     property string label: strings.t("action.copy")
     text: copied.running ? strings.t("action.copied") : label
     bordered: true
+    fontFamily: root.ff
+    width: Math.max(implicitWidth, Style.space(76))
     foreground: root.fg
     enabled: value !== "" && !copyProc.running
     onClicked: {
@@ -650,6 +654,126 @@ Panel {
   }
 
   // ---- Popup ---------------------------------------------------------------
+  //
+  // One grid: every section is a bordered card with the same inner padding,
+  // so dropdowns, fields, switches and buttons share their left and right
+  // edges. Two tabs keep it short: Stream (see it, go live, picture, sound)
+  // and Broadcast (where it goes, as in OBS's Settings → Stream).
+
+  readonly property int pad: Style.space(12)
+  readonly property color line: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.16)
+
+  onTabChanged: if (root.tab !== "broadcast") { root.saveSettings(); root.saveSecrets() }
+
+  // A titled, bordered card.
+  component Card: Column {
+    id: card
+    property string title: ""
+    default property alias content: cardBody.data
+    width: parent ? parent.width : 0
+    spacing: Style.space(6)
+
+    PanelSectionHeader { visible: card.title !== ""; text: card.title; foreground: root.fg }
+
+    Rectangle {
+      width: parent.width
+      height: cardBody.implicitHeight + root.pad * 2
+      radius: Style.cornerRadius
+      color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.025)
+      border.width: 1
+      border.color: root.line
+
+      Column {
+        id: cardBody
+        x: root.pad
+        y: root.pad
+        width: parent.width - root.pad * 2
+        spacing: Style.space(10)
+      }
+    }
+  }
+
+  component Divider: Rectangle {
+    width: parent ? parent.width : 0
+    height: 1
+    color: root.line
+  }
+
+  // A setting with a switch, the switch flush with the card's right edge.
+  component SwitchRow: Item {
+    id: row
+    required property string title
+    property string detail: ""
+    property color detailColor: root.muted
+    property bool checked: false
+    property bool busy: false
+    property bool interactive: true
+    signal toggled()
+    width: parent ? parent.width : 0
+    height: Math.max(rowText.implicitHeight, rowSwitch.implicitHeight)
+
+    Column {
+      id: rowText
+      anchors.left: parent.left
+      anchors.right: rowSwitch.left
+      anchors.rightMargin: Style.space(12)
+      anchors.verticalCenter: parent.verticalCenter
+      spacing: Style.space(2)
+
+      Text {
+        width: parent.width
+        textFormat: Text.PlainText
+        text: row.title
+        color: root.fg
+        font.family: root.ff
+        font.pixelSize: root.fonts.body
+      }
+      Caption {
+        visible: row.detail !== ""
+        width: parent.width
+        wrapMode: Text.WordWrap
+        text: row.detail
+        color: row.detailColor
+      }
+    }
+
+    ToggleSwitch {
+      id: rowSwitch
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      cursorRing: false
+      checked: row.checked
+      busy: row.busy
+      interactive: row.interactive
+      onToggled: row.toggled()
+    }
+  }
+
+  // Equal-width choices across the full width (tabs, services).
+  component Segmented: Row {
+    id: seg
+    property var options: []
+    property string value: ""
+    property bool interactive: true
+    signal picked(string value)
+    width: parent ? parent.width : 0
+    spacing: Style.space(6)
+
+    Repeater {
+      model: seg.options
+      delegate: Button {
+        required property var modelData
+        width: (seg.width - seg.spacing * (seg.options.length - 1)) / Math.max(1, seg.options.length)
+        text: modelData.label
+        selected: modelData.value === seg.value
+        bordered: true
+        foreground: root.fg
+        fontFamily: root.ff
+        enabled: seg.interactive
+        onClicked: seg.picked(modelData.value)
+      }
+    }
+  }
 
   KeyboardPanel {
     id: panel
@@ -657,8 +781,8 @@ Panel {
     owner: root
     bar: root.bar
     open: root.opened
-    contentWidth: panel.fittedContentWidth(Style.space(400))
-    contentHeight: panel.fittedContentHeight(panelColumn.implicitHeight, Style.space(720))
+    contentWidth: panel.fittedContentWidth(Style.space(420))
+    contentHeight: panel.fittedContentHeight(panelColumn.implicitHeight, Style.space(780))
 
     Flickable {
       id: panelScroll
@@ -673,8 +797,8 @@ Panel {
 
       Column {
         id: panelColumn
-        width: panelScroll.width - (panelScroll.interactive ? panelScrollbar.implicitWidth : 0)
-        spacing: Style.space(10)
+        width: panelScroll.width - (panelScroll.interactive ? panelScrollbar.implicitWidth + Style.space(4) : 0)
+        spacing: Style.space(12)
 
         // -- State: ON AIR / OFF AIR with the time on air ----------------------
         Item {
@@ -725,442 +849,401 @@ Panel {
           }
         }
 
-        // -- Preview -----------------------------------------------------------
-        Rectangle {
-          id: previewBox
-          visible: root.sendsVideo
-          width: parent.width
-          height: Math.round(width * 9 / 16)
-          radius: Style.cornerRadius
-          color: "#0d0d0d"
-          clip: true
-          Accessible.name: strings.t("preview.label")
-
-          StreamView {
-            id: previewView
-            anchors.fill: parent
-            screenName: root.previewScreen
-            crop: root.previewScreen === "STREAM" ? root.streamCrop : null
-            live: root.previewWanted
-            paused: root.captureHold
-          }
-
-          // Nothing to show: say why, and offer the fix where there is one.
-          Column {
-            visible: !previewView.hasPicture
-            anchors.centerIn: parent
-            width: parent.width - Style.space(32)
-            spacing: Style.space(8)
-
-            Text {
-              width: parent.width
-              horizontalAlignment: Text.AlignHCenter
-              wrapMode: Text.WordWrap
-              textFormat: Text.PlainText
-              text: root.videoPicture === "none" ? strings.t("preview.audioOnly") : root.previewNoteText()
-              color: "#d8d8d8"
-              font.family: root.ff
-              font.pixelSize: root.fonts.bodySmall
-            }
-
-            Button {
-              visible: !previewView.online && root.videoPicture === "output:STREAM"
-              anchors.horizontalCenter: parent.horizontalCenter
-              text: root.streamBusy ? strings.t("streamDisplay.starting") : strings.t("streamDisplay.turnOn")
-              bordered: true
-              foreground: "#f0f0f0"
-              enabled: !root.streamBusy
-              onClicked: root.toggleStreamDisplay()
-            }
-          }
-
-          // LIVE badge over the picture.
-          Rectangle {
-            visible: root.isLive
-            anchors.left: parent.left
-            anchors.top: parent.top
-            anchors.margins: Style.space(8)
-            radius: Style.space(3)
-            color: Commons.Color.urgent
-            width: liveText.implicitWidth + Style.space(12)
-            height: liveText.implicitHeight + Style.space(4)
-
-            Text {
-              id: liveText
-              anchors.centerIn: parent
-              textFormat: Text.PlainText
-              text: strings.t("preview.live")
-              color: "#ffffff"
-              font.family: root.ff
-              font.pixelSize: root.fonts.caption
-              font.bold: true
-            }
-          }
+        // -- Tabs ----------------------------------------------------------------
+        Segmented {
+          options: [
+            { value: "stream", label: strings.t("tab.stream") },
+            { value: "broadcast", label: strings.t("tab.broadcast") }
+          ]
+          value: root.tab
+          onPicked: function(v) { root.tab = v }
         }
 
-        // -- Level -------------------------------------------------------------
+        // ======================= Stream tab =====================================
         Column {
+          visible: root.tab === "stream"
           width: parent.width
-          spacing: Style.space(4)
+          spacing: Style.space(12)
 
-          Rectangle {
+          // -- Preview and level ------------------------------------------------
+          Column {
             width: parent.width
-            height: Style.space(6)
-            radius: Style.space(3)
-            color: root.faint
+            spacing: Style.space(6)
 
             Rectangle {
-              height: parent.height
-              radius: parent.radius
-              width: Math.max(0, Math.min(parent.width, parent.width * root.meterLevel))
-              color: root.meterLevel > 0.95 ? Commons.Color.urgent : Commons.Color.accent
-              Behavior on width { NumberAnimation { duration: Style.duration(90); easing.type: Easing.OutCubic } }
-            }
-          }
+              id: previewBox
+              visible: root.sendsVideo
+              width: parent.width
+              height: Math.round(width * 9 / 16)
+              radius: Style.cornerRadius
+              color: "#0d0d0d"
+              border.width: 1
+              border.color: root.line
+              clip: true
+              Accessible.name: strings.t("preview.label")
 
-          Item {
-            width: parent.width
-            height: peak.implicitHeight
-
-            Caption {
-              id: peak
-              text: strings.t("metrics.peak").arg(root.peakText)
-              font.features: { "tnum": 1 }
-            }
-
-            Caption {
-              anchors.right: parent.right
-              visible: root.isActive
-              text: strings.tn("metrics.dropouts", root.dropoutsCount).arg(Commons.I18n.formatNumber(root.dropoutsCount))
-                + "  ·  " + strings.t("metrics.sent").arg(root.sentMbText)
-              color: root.dropoutsCount > 0 ? Commons.Color.urgent : root.muted
-              font.features: { "tnum": 1 }
-            }
-          }
-        }
-
-        // -- Go Live / Stop ----------------------------------------------------
-        Button {
-          width: parent.width
-          text: root.busy ? root.actionMessage
-            : root.isActive ? strings.t("action.stop")
-            : root.destKind === "file" ? strings.t("action.record")
-            : strings.t("action.goLive")
-          bordered: true
-          active: root.isActive
-          selected: !root.isActive && root.ready
-          fontSize: root.fonts.subtitle
-          verticalPadding: Style.space(9)
-          enabled: !root.busy
-          foreground: root.isActive ? Commons.Color.urgent : root.fg
-          onClicked: if (root.isActive) root.stopBroadcast(); else root.startBroadcast()
-        }
-
-        Text {
-          visible: text !== ""
-          width: parent.width
-          wrapMode: Text.WordWrap
-          textFormat: Text.PlainText
-          text: root.statusNoteText !== "" ? root.statusNoteText
-            : root.pictureWaiting ? strings.t("metrics.pictureWaiting")
-            : (!root.isActive && !root.ready && root.settingsLoaded && root.secretsLoaded) ? root.missingText()
-            : ""
-          color: root.statusNoteText !== "" && (root.bcState === "error" || root.errorMessage !== "")
-            ? Commons.Color.urgent : root.muted
-          font.family: root.ff
-          font.pixelSize: root.fonts.caption
-        }
-
-        PanelSeparator { foreground: root.fg }
-
-        // -- Picture -----------------------------------------------------------
-        PanelSectionHeader { visible: root.sendsVideo; text: strings.t("section.picture"); foreground: root.fg }
-
-        Column {
-          visible: root.sendsVideo
-          width: parent.width
-          spacing: Style.space(8)
-
-          Dropdown {
-            width: parent.width
-            label: strings.t("field.video")
-            value: root.videoPicture
-            options: root.videoOptions
-            enabled: !root.isActive
-            foreground: root.fg
-            fontFamily: root.ff
-            onChanged: function(v) {
-              root.videoPicture = v
-              root.saveSettings()
-            }
-          }
-
-          Dropdown {
-            visible: root.videoPicture !== "none"
-            width: parent.width
-            label: strings.t("field.preset")
-            value: root.videoPreset
-            options: root.presetOptions
-            enabled: !root.isActive
-            foreground: root.fg
-            fontFamily: root.ff
-            onChanged: function(v) {
-              root.videoPreset = v
-              root.saveSettings()
-            }
-          }
-
-          // The virtual STREAM display: only relevant when it is the picture.
-          Item {
-            visible: root.videoPicture === "output:STREAM"
-            width: parent.width
-            height: Math.max(streamText.implicitHeight, streamSwitch.implicitHeight)
-
-            Column {
-              id: streamText
-              anchors.left: parent.left
-              anchors.right: streamSwitch.left
-              anchors.rightMargin: Style.space(8)
-              anchors.verticalCenter: parent.verticalCenter
-              spacing: Style.space(2)
-
-              Text {
-                textFormat: Text.PlainText
-                text: strings.t("streamDisplay.toggle")
-                color: root.fg
-                font.family: root.ff
-                font.pixelSize: root.fonts.body
+              StreamView {
+                id: previewView
+                anchors.fill: parent
+                anchors.margins: 1
+                screenName: root.previewScreen
+                crop: root.previewScreen === "STREAM" ? root.streamCrop : null
+                live: root.previewWanted
+                paused: root.captureHold
               }
+
+              // Nothing to show: say why, and offer the fix where there is one.
+              Column {
+                visible: !previewView.hasPicture
+                anchors.centerIn: parent
+                width: parent.width - Style.space(32)
+                spacing: Style.space(8)
+
+                Text {
+                  width: parent.width
+                  horizontalAlignment: Text.AlignHCenter
+                  wrapMode: Text.WordWrap
+                  textFormat: Text.PlainText
+                  text: root.videoPicture === "none" ? strings.t("preview.audioOnly") : root.previewNoteText()
+                  color: "#d8d8d8"
+                  font.family: root.ff
+                  font.pixelSize: root.fonts.bodySmall
+                }
+
+                Button {
+                  visible: !previewView.online && root.videoPicture === "output:STREAM"
+                  anchors.horizontalCenter: parent.horizontalCenter
+                  text: root.streamBusy ? strings.t("streamDisplay.starting") : strings.t("streamDisplay.turnOn")
+                  bordered: true
+                  foreground: "#f0f0f0"
+                  enabled: !root.streamBusy
+                  onClicked: root.toggleStreamDisplay()
+                }
+              }
+
+              // LIVE badge over the picture.
+              Rectangle {
+                visible: root.isLive
+                anchors.left: parent.left
+                anchors.top: parent.top
+                anchors.margins: Style.space(8)
+                radius: Style.space(3)
+                color: Commons.Color.urgent
+                width: liveText.implicitWidth + Style.space(12)
+                height: liveText.implicitHeight + Style.space(4)
+
+                Text {
+                  id: liveText
+                  anchors.centerIn: parent
+                  textFormat: Text.PlainText
+                  text: strings.t("preview.live")
+                  color: "#ffffff"
+                  font.family: root.ff
+                  font.pixelSize: root.fonts.caption
+                  font.bold: true
+                }
+              }
+            }
+
+            Rectangle {
+              width: parent.width
+              height: Style.space(6)
+              radius: Style.space(3)
+              color: root.faint
+
+              Rectangle {
+                height: parent.height
+                radius: parent.radius
+                width: Math.max(0, Math.min(parent.width, parent.width * root.meterLevel))
+                color: root.meterLevel > 0.95 ? Commons.Color.urgent : Commons.Color.accent
+                Behavior on width { NumberAnimation { duration: Style.duration(90); easing.type: Easing.OutCubic } }
+              }
+            }
+
+            Item {
+              width: parent.width
+              height: peak.implicitHeight
+
               Caption {
-                text: root.streamOnline
-                  ? strings.tn("streamDisplay.online", root.streamWindows).arg(Commons.I18n.formatNumber(root.streamWindows))
-                  : strings.t("streamDisplay.offline")
-                color: root.streamOnline ? Commons.Color.accent : root.muted
+                id: peak
+                text: strings.t("metrics.peak").arg(root.peakText)
+                font.features: { "tnum": 1 }
+              }
+
+              Caption {
+                anchors.right: parent.right
+                visible: root.isActive
+                text: strings.tn("metrics.dropouts", root.dropoutsCount).arg(Commons.I18n.formatNumber(root.dropoutsCount))
+                  + "  ·  " + strings.t("metrics.sent").arg(root.sentMbText)
+                color: root.dropoutsCount > 0 ? Commons.Color.urgent : root.muted
+                font.features: { "tnum": 1 }
+              }
+            }
+          }
+
+          // -- Go Live / End stream ---------------------------------------------
+          Button {
+            width: parent.width
+            text: root.busy ? root.actionMessage
+              : root.isActive ? strings.t("action.stop")
+              : root.destKind === "file" ? strings.t("action.record")
+              : strings.t("action.goLive")
+            bordered: true
+            active: root.isActive
+            selected: !root.isActive && root.ready
+            fontSize: root.fonts.subtitle
+            verticalPadding: Style.space(9)
+            enabled: !root.busy
+            foreground: root.isActive ? Commons.Color.urgent : root.fg
+            onClicked: if (root.isActive) root.stopBroadcast(); else root.startBroadcast()
+          }
+
+          Text {
+            visible: text !== ""
+            width: parent.width
+            wrapMode: Text.WordWrap
+            textFormat: Text.PlainText
+            text: root.statusNoteText !== "" ? root.statusNoteText
+              : root.pictureWaiting ? strings.t("metrics.pictureWaiting")
+              : (!root.isActive && !root.ready && root.settingsLoaded && root.secretsLoaded) ? root.missingText()
+              : ""
+            color: root.statusNoteText !== "" && (root.bcState === "error" || root.errorMessage !== "")
+              ? Commons.Color.urgent : root.muted
+            font.family: root.ff
+            font.pixelSize: root.fonts.caption
+          }
+
+          // -- Picture ------------------------------------------------------------
+          Card {
+            visible: root.sendsVideo
+            title: strings.t("section.picture")
+
+            Dropdown {
+              width: parent.width
+              label: strings.t("field.video")
+              value: root.videoPicture
+              options: root.videoOptions
+              enabled: !root.isActive
+              foreground: root.fg
+              fontFamily: root.ff
+              onChanged: function(v) {
+                root.videoPicture = v
+                root.saveSettings()
               }
             }
 
-            ToggleSwitch {
-              id: streamSwitch
-              anchors.right: parent.right
-              anchors.verticalCenter: parent.verticalCenter
+            Dropdown {
+              visible: root.videoPicture !== "none"
+              width: parent.width
+              label: strings.t("field.preset")
+              value: root.videoPreset
+              options: root.presetOptions
+              enabled: !root.isActive
+              foreground: root.fg
+              fontFamily: root.ff
+              onChanged: function(v) {
+                root.videoPreset = v
+                root.saveSettings()
+              }
+            }
+
+            Divider { visible: root.videoPicture === "output:STREAM" }
+
+            // The virtual STREAM display: only when it is the picture.
+            SwitchRow {
+              visible: root.videoPicture === "output:STREAM"
+              title: strings.t("streamDisplay.toggle")
+              detail: root.streamOnline
+                ? strings.tn("streamDisplay.online", root.streamWindows).arg(Commons.I18n.formatNumber(root.streamWindows))
+                : strings.t("streamDisplay.offline")
+              detailColor: root.streamOnline ? Commons.Color.accent : root.muted
               checked: root.streamOnline
               busy: root.streamBusy
               interactive: !root.isActive
               onToggled: root.toggleStreamDisplay()
             }
-          }
 
-          // Clean screen: no bar, no window headers in the stream.
-          Item {
-            visible: root.videoPicture === "output:STREAM"
-            width: parent.width
-            height: Math.max(cleanText.implicitHeight, cleanSwitch.implicitHeight)
-
-            Column {
-              id: cleanText
-              anchors.left: parent.left
-              anchors.right: cleanSwitch.left
-              anchors.rightMargin: Style.space(8)
-              anchors.verticalCenter: parent.verticalCenter
-              spacing: Style.space(2)
-
-              Text {
-                textFormat: Text.PlainText
-                text: strings.t("clean.toggle")
-                color: root.fg
-                font.family: root.ff
-                font.pixelSize: root.fonts.body
-              }
-              Caption { width: parent.width; wrapMode: Text.WordWrap; text: strings.t("clean.caption") }
-            }
-
-            ToggleSwitch {
-              id: cleanSwitch
-              anchors.right: parent.right
-              anchors.verticalCenter: parent.verticalCenter
+            SwitchRow {
+              visible: root.videoPicture === "output:STREAM"
+              title: strings.t("clean.toggle")
+              detail: strings.t("clean.caption")
               checked: root.cleanWanted
               busy: root.cleanBusy
               onToggled: root.setClean(!root.cleanWanted)
             }
+
+            Button {
+              visible: root.videoPicture === "output:STREAM" && root.streamOnline
+              width: parent.width
+              text: strings.t("streamDisplay.arranger")
+              bordered: true
+              foreground: root.fg
+              fontFamily: root.ff
+              onClicked: root.openArranger()
+            }
           }
 
-          Button {
-            visible: root.videoPicture === "output:STREAM" && root.streamOnline
+          // -- Sound ---------------------------------------------------------------
+          Card {
+            title: strings.t("section.sound")
+
+            Dropdown {
+              width: parent.width
+              label: strings.t("field.audio")
+              value: root.audioSource
+              options: root.audioOptions
+              enabled: !root.isActive
+              foreground: root.fg
+              fontFamily: root.ff
+              onChanged: function(v) {
+                root.audioSource = v
+                root.audioLabel = Model.labelFor(root.audioOptions, v)
+                root.saveSettings()
+              }
+            }
+          }
+
+          // -- Where it goes (set on the Broadcast tab) ----------------------------
+          Item {
             width: parent.width
-            text: strings.t("streamDisplay.arranger")
-            bordered: true
-            foreground: root.fg
-            onClicked: root.openArranger()
-          }
-        }
+            height: Math.max(destText.implicitHeight, changeButton.implicitHeight)
 
-        // -- Sound -------------------------------------------------------------
-        PanelSectionHeader { text: strings.t("section.sound"); foreground: root.fg }
+            Column {
+              id: destText
+              anchors.left: parent.left
+              anchors.right: changeButton.left
+              anchors.rightMargin: Style.space(12)
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Style.space(2)
 
-        Dropdown {
-          width: parent.width
-          label: strings.t("field.audio")
-          value: root.audioSource
-          options: root.audioOptions
-          enabled: !root.isActive
-          foreground: root.fg
-          fontFamily: root.ff
-          onChanged: function(v) {
-            root.audioSource = v
-            root.audioLabel = Model.labelFor(root.audioOptions, v)
-            root.saveSettings()
-          }
-        }
+              Caption { text: strings.t("summary.to") }
+              Text {
+                width: parent.width
+                elide: Text.ElideMiddle
+                textFormat: Text.PlainText
+                text: root.destTarget !== ""
+                  ? strings.t("summary.target").arg(Model.labelFor(root.kindOptions, root.destKind)).arg(Model.displayTarget(root.destKind, root.destTarget))
+                  : root.missingText()
+                color: root.fg
+                font.family: root.ff
+                font.pixelSize: root.fonts.body
+              }
+            }
 
-        PanelSeparator { foreground: root.fg }
-
-        // -- Stream settings (OBS: Settings → Stream) --------------------------
-        Item {
-          width: parent.width
-          height: Math.max(settingsHeader.implicitHeight, editButton.implicitHeight)
-
-          PanelSectionHeader {
-            id: settingsHeader
-            anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            text: strings.t("section.settings")
-            foreground: root.fg
-          }
-
-          Button {
-            id: editButton
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            text: root.settingsOpen ? strings.t("action.done") : strings.t("action.edit")
-            enabled: !root.isActive && (!root.settingsOpen || root.ready)
-            onClicked: {
-              root.settingsOpen = !root.settingsOpen
-              if (!root.settingsOpen) { root.saveSettings(); root.saveSecrets() }
+            Button {
+              id: changeButton
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              text: strings.t("action.change")
+              bordered: true
+              foreground: root.fg
+              fontFamily: root.ff
+              onClicked: root.tab = "broadcast"
             }
           }
         }
 
-        // Closed: where it streams to, with the copy buttons at hand.
+        // ======================= Broadcast tab ==================================
         Column {
-          visible: !root.settingsOpen
+          visible: root.tab === "broadcast"
           width: parent.width
-          spacing: Style.space(6)
+          spacing: Style.space(12)
 
-          Text {
-            width: parent.width
-            elide: Text.ElideMiddle
-            textFormat: Text.PlainText
-            text: root.destTarget !== ""
-              ? strings.t("summary.target").arg(Model.labelFor(root.kindOptions, root.destKind)).arg(Model.displayTarget(root.destKind, root.destTarget))
-              : root.missingText()
-            color: root.fg
-            font.family: root.ff
-            font.pixelSize: root.fonts.body
+          Card {
+            title: strings.t("section.service")
+
+            Segmented {
+              options: root.kindOptions
+              value: root.destKind
+              interactive: !root.isActive
+              onPicked: function(v) {
+                root.destKind = v
+                root.saveSettings()
+              }
+            }
+
+            Caption {
+              width: parent.width
+              wrapMode: Text.WordWrap
+              text: root.destKind === "srt" ? strings.t("hint.srt")
+                : root.destKind === "icecast" ? strings.t("hint.icecast")
+                : root.destKind === "file" ? strings.t("hint.file")
+                : strings.t("hint.rtmp")
+            }
           }
 
-          Row {
-            visible: root.destKind !== "file" && root.destTarget !== ""
-            spacing: Style.space(6)
+          Card {
+            title: strings.t("section.settings")
 
-            CopyButton { value: root.destTarget; label: strings.t("action.copyUrl") }
-            CopyButton {
+            Field {
+              label: root.destKind === "file" ? strings.t("field.file") : strings.t("field.server")
+              value: root.destTarget
+              copyable: root.destKind !== "file"
+              placeholder: root.destKind === "srt" ? strings.t("placeholder.srt")
+                : root.destKind === "icecast" ? strings.t("placeholder.icecast")
+                : root.destKind === "file" ? strings.t("placeholder.file")
+                : strings.t("placeholder.rtmp")
+              onEdited: function(v) { root.destTarget = v }
+              onFinished: root.saveSettings()
+            }
+
+            Field {
               visible: root.destKind === "rtmp"
+              label: strings.t("field.key")
               value: root.destKey
-              label: strings.t("action.copyKey")
+              secret: true
+              placeholder: strings.t("placeholder.key")
+              onEdited: function(v) { root.destKey = v; saveSecretsSoon.restart() }
             }
-          }
-        }
-
-        // Open: the fields.
-        Column {
-          visible: root.settingsOpen
-          width: parent.width
-          spacing: Style.space(10)
-
-          ButtonGroup {
-            width: parent.width
-            options: root.kindOptions
-            value: root.destKind
-            foreground: root.fg
-            fontFamily: root.ff
-            enabled: !root.isActive
-            onChanged: function(v) {
-              root.destKind = v
-              root.saveSettings()
-            }
-          }
-
-          Field {
-            label: root.destKind === "file" ? strings.t("field.file") : strings.t("field.server")
-            value: root.destTarget
-            copyable: root.destKind !== "file"
-            placeholder: root.destKind === "srt" ? strings.t("placeholder.srt")
-              : root.destKind === "icecast" ? strings.t("placeholder.icecast")
-              : root.destKind === "file" ? strings.t("placeholder.file")
-              : strings.t("placeholder.rtmp")
-            onEdited: function(v) { root.destTarget = v }
-            onFinished: root.saveSettings()
-          }
-
-          Field {
-            visible: root.destKind === "rtmp"
-            label: strings.t("field.key")
-            value: root.destKey
-            secret: true
-            placeholder: strings.t("placeholder.key")
-            onEdited: function(v) { root.destKey = v; saveSecretsSoon.restart() }
-          }
-
-          Field {
-            visible: root.destKind === "srt"
-            label: strings.t("field.passphrase")
-            value: root.srtPassphrase
-            secret: true
-            copyable: false
-            onEdited: function(v) { root.srtPassphrase = v; saveSecretsSoon.restart() }
-          }
-
-          Row {
-            visible: root.destKind === "icecast"
-            width: parent.width
-            spacing: Style.space(8)
 
             Field {
-              width: (parent.width - parent.spacing) / 2
-              label: strings.t("field.mount")
-              value: root.destMount
+              visible: root.destKind === "srt"
+              label: strings.t("field.passphrase")
+              value: root.srtPassphrase
+              secret: true
               copyable: false
-              placeholder: "patch"
-              onEdited: function(v) { root.destMount = v }
-              onFinished: root.saveSettings()
+              onEdited: function(v) { root.srtPassphrase = v; saveSecretsSoon.restart() }
             }
+
+            Row {
+              visible: root.destKind === "icecast"
+              width: parent.width
+              spacing: Style.space(8)
+
+              Field {
+                width: (parent.width - parent.spacing) / 2
+                label: strings.t("field.mount")
+                value: root.destMount
+                copyable: false
+                placeholder: "patch"
+                onEdited: function(v) { root.destMount = v }
+                onFinished: root.saveSettings()
+              }
+              Field {
+                width: (parent.width - parent.spacing) / 2
+                label: strings.t("field.user")
+                value: root.destUser
+                copyable: false
+                placeholder: "source"
+                onEdited: function(v) { root.destUser = v }
+                onFinished: root.saveSettings()
+              }
+            }
+
             Field {
-              width: (parent.width - parent.spacing) / 2
-              label: strings.t("field.user")
-              value: root.destUser
+              visible: root.destKind === "icecast"
+              label: strings.t("field.password")
+              value: root.destPassword
+              secret: true
               copyable: false
-              placeholder: "source"
-              onEdited: function(v) { root.destUser = v }
-              onFinished: root.saveSettings()
+              onEdited: function(v) { root.destPassword = v; saveSecretsSoon.restart() }
             }
-          }
 
-          Field {
-            visible: root.destKind === "icecast"
-            label: strings.t("field.password")
-            value: root.destPassword
-            secret: true
-            copyable: false
-            onEdited: function(v) { root.destPassword = v; saveSecretsSoon.restart() }
-          }
-
-          Caption {
-            width: parent.width
-            wrapMode: Text.WordWrap
-            text: root.destKind === "srt" ? strings.t("hint.srt")
-              : root.destKind === "icecast" ? strings.t("hint.icecast")
-              : root.destKind === "file" ? strings.t("hint.file")
-              : strings.t("hint.rtmp")
+            Caption {
+              width: parent.width
+              wrapMode: Text.WordWrap
+              text: root.isActive ? strings.t("broadcast.locked") : strings.t("broadcast.private")
+            }
           }
         }
       }
