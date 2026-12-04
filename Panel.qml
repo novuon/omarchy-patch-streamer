@@ -782,7 +782,7 @@ Panel {
     bar: root.bar
     open: root.opened
     contentWidth: panel.fittedContentWidth(Style.space(420))
-    contentHeight: panel.fittedContentHeight(panelColumn.implicitHeight, Style.space(780))
+    contentHeight: panel.fittedContentHeight(panelColumn.implicitHeight, Style.space(1100))
 
     Flickable {
       id: panelScroll
