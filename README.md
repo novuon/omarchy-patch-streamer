@@ -13,11 +13,27 @@ Open the widget. It reads top to bottom the way you run a stream:
    level, before and during the stream.
 2. **Go Live / End stream**, with the time on air, dropouts and data sent.
 3. **Picture**: the source (a display, `STREAM` or no picture) and the quality. With `STREAM` chosen, turn the virtual display on
-   or off and arrange its windows here.
+   or off, switch **Clean screen** on, and open the arranger.
 4. **Sound**: the audio source.
 5. **Stream settings**: the same as OBS's *Settings → Stream*. Paste the
    **Server URL** and **Stream key** your streaming service gives you, once.
    They are remembered; **Copy URL** and **Copy key** copy them again.
+
+## The STREAM arranger
+
+**Arrange windows on STREAM** (or `omarchy-shell patch.streamer.arranger toggle`,
+which you can bind to a key) opens STREAM drawn live by the compositor, with
+its windows outlined on top. Drag a window to move it and an edge or corner to
+resize it; edges snap to the picture, its centre lines, the grid and the other
+windows (hold Alt to place freely). Double-click fills the picture. The side
+panel sets exact positions, presets and opacity, sends other windows to STREAM
+and back, and runs the rotating background (`stream-bg`, if you have one).
+Arrow keys nudge 8 px, Shift 1 px, Ctrl resizes.
+
+**Clean screen** streams STREAM without the bar: STREAM grows by the bar's
+height and only the 1920×1080 below it is sent. Patch windows on STREAM show
+their picture alone, without header and key hints, and get them back when they
+leave STREAM. The setting is remembered and put back when STREAM comes on.
 
 ## Privacy
 
@@ -27,15 +43,15 @@ open popup on stream can't leak them. They are saved in
 `~/.local/state/patch-streamer/`) with mode 0600, never in the settings file,
 and are handed to the engine through its environment, not its command line.
 
-The preview and level meter run only while the popup is open.
+The preview, the arranger's picture and the level meter run only while they are open.
 
 ## Requirements
 
 - Omarchy 4.6 with Hyprland and PipeWire.
-- `patch-streamer` 0.8.11 or later in `~/.local/bin/` or on PATH: copy
+- `patch-streamer` 0.8.11 or later (Clean screen needs a build with `stream-display clean`) in `~/.local/bin/` or on PATH: copy
   `bin/patch-streamer` from a [Patch release kit](https://github.com/novuon/patch-releases/releases).
   The full Patch app is optional.
-- FFmpeg, `grim`, `pactl`, `parec`, Python 3 and `wl-copy` (from `wl-clipboard`).
+- FFmpeg, `pactl`, `parec`, Python 3 and `wl-copy` (from `wl-clipboard`).
 
 ## Install
 

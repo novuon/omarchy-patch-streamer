@@ -8,13 +8,31 @@ const manifest = JSON.parse(read("manifest.json"));
 const model = {};
 runInNewContext(read("Model.js").replace(/^\.pragma library\s*/, ""), model);
 
-test("manifest entry exists and the popup uses translated labels", () => {
-  const panel = read(manifest.entryPoints.barWidget);
+test("manifest entry exists and every window uses translated labels", () => {
   const translations = JSON.parse(read("i18n/en.json"));
   assert.equal(manifest.id, "patch.streamer");
-  for (const [, key] of panel.matchAll(/strings\.tn?\("([^"]+)"/g)) {
-    assert.ok(Object.hasOwn(translations, key), "Missing translation: " + key);
+  for (const file of [manifest.entryPoints.barWidget, "Arranger.qml"]) {
+    const qml = read(file);
+    assert.ok(!/strings\.tn?\([^"]/.test(qml), file + ": translation keys must be literal");
+    for (const [, key] of qml.matchAll(/strings\.tn?\("([^"]+)"/g)) {
+      assert.ok(Object.hasOwn(translations, key), file + ": missing translation: " + key);
+    }
   }
+});
+
+test("the arranger only ever addresses windows by a checked address", () => {
+  const qml = read("Arranger.qml");
+  // Every Hyprland call builds its window selector from an address that
+  // passed validAddress(); titles never reach a dispatch.
+  assert.ok(/function validAddress\(a\) \{ return \/\^0x\[0-9a-fA-F\]\{1,16\}\$\/\.test/.test(qml));
+  for (const line of qml.split("\n").filter((l) => l.includes("Hyprland.dispatch("))) {
+    assert.ok(!/title/.test(line), "dispatch must not use a title: " + line.trim());
+  }
+});
+
+test("the preview is drawn by the compositor, not by screenshots", () => {
+  assert.ok(read("Panel.qml").includes("StreamView {"));
+  assert.ok(!read("helper.py").includes("grim"));
 });
 
 test("tooltip content cannot be interpreted as HTML", () => {

@@ -1,10 +1,9 @@
-"""Patch Streamer helper: saved secrets, a live picture preview and a level meter.
+"""Patch Streamer helper: saved secrets and a level meter.
 
 Runs only while the popup needs it; every mode is a short-lived process the
 widget starts and stops. User input never reaches a shell.
 """
 
-import base64
 import json
 import os
 from pathlib import Path
@@ -13,7 +12,6 @@ import signal
 import struct
 import subprocess
 import sys
-import time
 
 STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "patch-streamer"
 SECRETS = STATE / "secrets.json"
@@ -69,57 +67,6 @@ def secrets_save():
         LEGACY_KEY.unlink()
 
 
-# ---- preview -----------------------------------------------------------
-
-PREVIEW_WIDTH = 480
-OUTPUT_NAME = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
-
-
-def hypr(what):
-    try:
-        out = subprocess.run(["hyprctl", what, "-j"], capture_output=True, text=True, timeout=2).stdout
-        return json.loads(out)
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return []
-
-
-def grim_args(picture):
-    """The grim arguments for one preview frame, or a reason it can't be shown."""
-    if picture.startswith("output:"):
-        name = picture[len("output:"):]
-        if not OUTPUT_NAME.match(name):
-            return None, "missing"
-        for m in hypr("monitors"):
-            if m.get("name") == name:
-                width = max(1, int(m.get("width") or 1))
-                scale = min(1.0, PREVIEW_WIDTH / width)
-                return ["-o", name, "-s", f"{scale:.3f}"], None
-        return None, "offline"
-    return None, "none"
-
-
-def preview(picture):
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    last_note = None
-    while True:
-        args, note = grim_args(picture)
-        if args:
-            try:
-                jpeg = subprocess.run(["grim", "-t", "jpeg", "-q", "70", *args, "-"],
-                                      capture_output=True, timeout=3).stdout
-            except (OSError, subprocess.SubprocessError):
-                jpeg = b""
-            if jpeg.startswith(b"\xff\xd8") and len(jpeg) < 250_000:
-                print("frame " + base64.b64encode(jpeg).decode("ascii"), flush=True)
-                last_note = None
-            time.sleep(0.5)
-        else:
-            if note != last_note:
-                print("note " + note, flush=True)
-                last_note = note
-            time.sleep(1.0)
-
-
 # ---- level meter -------------------------------------------------------
 
 DEVICE_NAME = re.compile(r"^[A-Za-z0-9_.:-]{1,200}$")
@@ -151,11 +98,9 @@ if __name__ == "__main__":
             secrets_load()
         elif mode == "secrets-save":
             secrets_save()
-        elif mode == "preview" and len(rest) == 1:
-            preview(rest[0])
         elif mode == "meter" and len(rest) == 1:
             meter(rest[0])
         else:
-            raise ValueError("usage: helper.py secrets-load|secrets-save|preview <picture>|meter <source>")
+            raise ValueError("usage: helper.py secrets-load|secrets-save|meter <source>")
     except (OSError, ValueError) as error:
         sys.exit(str(error))

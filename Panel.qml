@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Controls
 import Quickshell
 import Quickshell.Io
+import Quickshell.Hyprland
 import qs.Ui
 import qs.Commons
 import qs.Commons as Commons
@@ -57,7 +58,6 @@ Panel {
   property bool secretsLoaded: false
   property bool settingsOpen: false
   property real previewLevel: 0.0
-  property string previewNote: ""
 
   // Saved in settings.json; the secrets go to a separate owner-only file.
   property string destKind: "rtmp"
@@ -78,7 +78,6 @@ Panel {
   readonly property bool sendsVideo: root.destKind === "rtmp" || root.destKind === "srt"
   readonly property bool streamOnline: Boolean(root.monitorObj && root.monitorObj.online)
   readonly property int streamWindows: root.monitorObj ? (Number(root.monitorObj.windows) || 0) : 0
-  readonly property bool arrangerAvailable: Boolean(root.monitorObj && root.monitorObj.arranger_available)
   readonly property real meterLevel: root.isActive && root.statusObj
     ? Model.ampToMeter(root.statusObj.level) : Model.ampToMeter(root.previewLevel)
   readonly property string peakText: root.isActive && root.statusObj
@@ -136,7 +135,7 @@ Panel {
   }
 
   function previewNoteText() {
-    if (root.previewNote === "offline")
+    if (!previewView.online)
       return root.videoPicture === "output:STREAM" ? strings.t("preview.streamOff") : strings.t("preview.displayGone")
     return strings.t("preview.waiting")
   }
@@ -163,7 +162,8 @@ Panel {
         picture: root.videoPicture,
         preset: root.videoPreset,
         source: root.audioSource,
-        sourceLabel: root.audioLabel
+        sourceLabel: root.audioLabel,
+        clean: root.cleanWanted
       }, null, 2)
     }
     saveProc.running = true
@@ -281,8 +281,8 @@ Panel {
     onExited: function(code) {
       root.streamBusy = false
       if (code !== 0) root.errorMessage = Model.lastErrorLine(streamErr.text)
+      else if (root.cleanWanted && root.streamOnline) root.applyClean()
       root.refreshDevices()
-      root.restartPreview()
     }
   }
 
@@ -336,13 +336,15 @@ Panel {
           if (parsed.preset) root.videoPreset = String(parsed.preset).slice(0, 16)
           if (parsed.source) root.audioSource = String(parsed.source).slice(0, 256)
           if (parsed.sourceLabel) root.audioLabel = String(parsed.sourceLabel).slice(0, 256)
+          root.cleanWanted = parsed.clean === true
         }
       }
     }
     onExited: {
       root.settingsLoaded = true
-      // First run, or nothing set up yet: open the stream settings.
-      if (!root.ready && !root.isActive) root.settingsOpen = true
+      // First run, or nothing set up yet: open the stream settings (once the
+      // saved key is known too; settings also load at start, keys never do).
+      if (root.secretsLoaded && !root.ready && !root.isActive) root.settingsOpen = true
     }
   }
 
@@ -362,7 +364,7 @@ Panel {
     }
     onExited: {
       root.secretsLoaded = true
-      if (!root.ready && !root.isActive) root.settingsOpen = true
+      if (root.settingsLoaded && !root.ready && !root.isActive) root.settingsOpen = true
     }
   }
 
@@ -388,37 +390,12 @@ Panel {
 
   Timer { id: saveRetry; interval: 300; onTriggered: root.saveSettings() }
 
-  // Preview: a small picture of what goes out, twice a second, only while the
-  // popup is open (the stream itself never waits on it).
-  readonly property bool previewWanted: root.opened && root.sendsVideo && root.videoPicture !== "none"
-
-  function restartPreview() {
-    previewProc.running = false
-    root.previewNote = ""
-    previewFrame.clear()
-    if (root.previewWanted) previewRestart.restart()
-  }
-
-  onPreviewWantedChanged: root.restartPreview()
-  onVideoPictureChanged: root.restartPreview()
-
-  Timer { id: previewRestart; interval: 50; onTriggered: if (root.previewWanted) previewProc.running = true }
-
-  Process {
-    id: previewProc
-    command: ["python3", root.helper, "preview", root.videoPicture]
-    stdout: SplitParser {
-      onRead: function(line) {
-        if (line.startsWith("frame ") && line.length < 350000) {
-          root.previewNote = ""
-          previewFrame.show(line.slice(6))
-        } else if (line.startsWith("note ")) {
-          root.previewNote = line.slice(5, 20)
-          previewFrame.clear()
-        }
-      }
-    }
-  }
+  // Preview: the compositor draws the picture live (StreamView), only while
+  // the popup is open; no screenshots, nothing else runs for it.
+  readonly property bool previewWanted: root.opened && root.sendsVideo && root.videoPicture.startsWith("output:")
+  readonly property string previewScreen: root.videoPicture.startsWith("output:") ? root.videoPicture.slice(7) : ""
+  // STREAM's clean screen: only the part below the bar goes out.
+  readonly property var streamCrop: root.monitorObj && root.monitorObj.clean && root.monitorObj.crop ? root.monitorObj.crop : null
 
   // Level meter before going live (while live, the engine's own level shows).
   readonly property bool meterWanted: root.opened && !root.isActive && root.audioSource.startsWith("device:")
@@ -460,6 +437,88 @@ Panel {
     root.refreshStatus()
     root.refreshDevices()
   }
+
+  // ---- Clean screen and the arranger -----------------------------------------
+
+  // Clean screen: STREAM streams without the bar, and Patch windows on it
+  // without their header and key hints. Kept in settings and put back when
+  // STREAM comes on, Hyprland reloads, or a Patch window arrives on STREAM.
+  property bool cleanWanted: false
+  property bool cleanBusy: false
+
+  function setClean(on) {
+    root.cleanWanted = on
+    root.saveSettings()
+    root.applyClean()
+  }
+
+  function applyClean() {
+    if (cleanProc.running) { cleanAgain.restart(); return }
+    root.cleanBusy = true
+    cleanProc.command = [root.cli, "stream-display", "clean", root.cleanWanted ? "on" : "off"]
+    cleanProc.running = true
+  }
+
+  Timer { id: cleanAgain; interval: 300; onTriggered: root.applyClean() }
+
+  Process {
+    id: cleanProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var parsed = Model.parseJson(text)
+        if (parsed) root.monitorObj = parsed
+      }
+    }
+    stderr: StdioCollector { id: cleanErr; waitForEnd: true }
+    onExited: function(code) {
+      root.cleanBusy = false
+      // With STREAM off there is nothing to clean yet: it applies when STREAM comes on.
+      if (code !== 0 && root.streamOnline) root.errorMessage = Model.lastErrorLine(cleanErr.text)
+    }
+  }
+
+  // Every bar has a copy of this widget; only the one that answers the
+  // arranger's IPC target keeps the clean screen and shows the arranger.
+  Connections {
+    target: Hyprland
+    enabled: root.cleanWanted && arrangerIpc.enabled
+    function onRawEvent(event) {
+      const name = event.name
+      if (name === "monitoraddedv2" || name === "configreloaded" || name === "movewindowv2"
+          || (name === "openwindow" && String(event.data).indexOf(",omarchy.patch,") !== -1))
+        cleanAgain.restart()
+    }
+  }
+
+  // The arranger opens by `omarchy-shell patch.streamer.arranger toggle`
+  // (Super+Alt+V) or from the popup, always in the same bar's copy.
+  property bool arrangerOpen: false
+  property bool arrangerLoaded: false
+
+  ShellIpc {
+    id: arrangerIpc
+    target: "patch.streamer.arranger"
+    function toggle(): void { root.arrangerLoaded = true; root.arrangerOpen = !root.arrangerOpen }
+    function open(): void { root.arrangerLoaded = true; root.arrangerOpen = true }
+    function close(): void { root.arrangerOpen = false }
+  }
+
+  function openArranger() {
+    if (root.opened) root.close()
+    Quickshell.execDetached(["omarchy-shell", "patch.streamer.arranger", "open"])
+  }
+
+  Loader {
+    active: root.arrangerLoaded
+    sourceComponent: Arranger {
+      panel: root
+      shown: root.arrangerOpen
+      onCloseRequested: root.arrangerOpen = false
+    }
+  }
+
+  Component.onCompleted: if (root.settingsPath !== "" && !root.settingsLoaded) loadSettingsProc.running = true
 
   // ---- Bar button ----------------------------------------------------------
 
@@ -638,44 +697,17 @@ Panel {
           clip: true
           Accessible.name: strings.t("preview.label")
 
-          Item {
-            id: previewFrame
+          StreamView {
+            id: previewView
             anchors.fill: parent
-            property Item front: null
-
-            function show(data) {
-              const back = front === frameA ? frameB : frameA
-              if (back.status !== Image.Loading) back.source = "data:image/jpeg;base64," + data
-            }
-            function clear() {
-              front = null
-              frameA.source = ""
-              frameB.source = ""
-            }
-
-            Image {
-              id: frameA
-              anchors.fill: parent
-              visible: previewFrame.front === frameA
-              asynchronous: true
-              cache: false
-              fillMode: Image.PreserveAspectFit
-              onStatusChanged: if (status === Image.Ready) previewFrame.front = frameA
-            }
-            Image {
-              id: frameB
-              anchors.fill: parent
-              visible: previewFrame.front === frameB
-              asynchronous: true
-              cache: false
-              fillMode: Image.PreserveAspectFit
-              onStatusChanged: if (status === Image.Ready) previewFrame.front = frameB
-            }
+            screenName: root.previewScreen
+            crop: root.previewScreen === "STREAM" ? root.streamCrop : null
+            live: root.previewWanted
           }
 
           // Nothing to show: say why, and offer the fix where there is one.
           Column {
-            visible: previewFrame.front === null
+            visible: !previewView.hasPicture
             anchors.centerIn: parent
             width: parent.width - Style.space(32)
             spacing: Style.space(8)
@@ -692,7 +724,7 @@ Panel {
             }
 
             Button {
-              visible: root.previewNote === "offline" && root.videoPicture === "output:STREAM"
+              visible: !previewView.online && root.videoPicture === "output:STREAM"
               anchors.horizontalCenter: parent.horizontalCenter
               text: root.streamBusy ? strings.t("streamDisplay.starting") : strings.t("streamDisplay.turnOn")
               bordered: true
@@ -878,13 +910,47 @@ Panel {
             }
           }
 
+          // Clean screen: no bar, no window headers in the stream.
+          Item {
+            visible: root.videoPicture === "output:STREAM"
+            width: parent.width
+            height: Math.max(cleanText.implicitHeight, cleanSwitch.implicitHeight)
+
+            Column {
+              id: cleanText
+              anchors.left: parent.left
+              anchors.right: cleanSwitch.left
+              anchors.rightMargin: Style.space(8)
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Style.space(2)
+
+              Text {
+                textFormat: Text.PlainText
+                text: strings.t("clean.toggle")
+                color: root.fg
+                font.family: root.ff
+                font.pixelSize: root.fonts.body
+              }
+              Caption { width: parent.width; wrapMode: Text.WordWrap; text: strings.t("clean.caption") }
+            }
+
+            ToggleSwitch {
+              id: cleanSwitch
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              checked: root.cleanWanted
+              busy: root.cleanBusy
+              onToggled: root.setClean(!root.cleanWanted)
+            }
+          }
+
           Button {
-            visible: root.videoPicture === "output:STREAM" && root.streamOnline && root.arrangerAvailable
+            visible: root.videoPicture === "output:STREAM" && root.streamOnline
             width: parent.width
             text: strings.t("streamDisplay.arranger")
             bordered: true
             foreground: root.fg
-            onClicked: Quickshell.execDetached(["omarchy-stream-arranger"])
+            onClicked: root.openArranger()
           }
         }
 
