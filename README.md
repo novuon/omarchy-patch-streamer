@@ -43,16 +43,19 @@ open popup on stream can't leak them. They are saved in
 `$XDG_STATE_HOME/patch-streamer/secrets.json` (default
 `~/.local/state/patch-streamer/`) with mode 0600, never in the settings file,
 and are handed to the engine through its environment, not its command line.
+They are never on any command line, which every account on the computer can
+read: FFmpeg codes the stream into a pipe, and `patch-streamer` connects to
+the server itself through FFmpeg's libavformat.
 
 The preview, the arranger's picture and the level meter run only while they are open.
 
 ## Requirements
 
 - Omarchy 4.6 with Hyprland and PipeWire.
-- `patch-streamer` 0.8.11 or later (Clean screen needs a build with `stream-display clean`) in `~/.local/bin/` or on PATH: copy
+- `patch-streamer` 0.8.11 or later (for `STREAM`, Clean screen and credentials kept off FFmpeg's command line) in `~/.local/bin/` or on PATH: copy
   `bin/patch-streamer` from a [Patch release kit](https://github.com/novuon/patch-releases/releases).
   The full Patch app is optional.
-- FFmpeg, `pactl`, `parec`, Python 3 and `wl-copy` (from `wl-clipboard`).
+- FFmpeg (with its shared libavformat, as Arch's `ffmpeg` package has), `pactl`, `parec`, Python 3 and `wl-copy` (from `wl-clipboard`).
 
 ## Install
 
