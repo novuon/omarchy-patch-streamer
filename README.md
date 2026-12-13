@@ -52,9 +52,10 @@ The preview, the arranger's picture and the level meter run only while they are 
 ## Requirements
 
 - Omarchy 4.6 with Hyprland and PipeWire.
-- `patch-streamer` 0.8.11 or later (for `STREAM`, Clean screen and credentials kept off FFmpeg's command line) in `~/.local/bin/` or on PATH: copy
-  `bin/patch-streamer` from a [Patch release kit](https://github.com/novuon/patch-releases/releases).
-  The full Patch app is optional.
+- `patch-streamer` 0.8.11 or later (for `STREAM`, Clean screen and credentials kept off FFmpeg's command line) in `~/.local/bin/`.
+  [Patch](https://patchaudio.app) 0.8.11 or later puts it there when it is installed on Omarchy
+  (`curl -fsSL https://get.patchaudio.app | bash`). Without Patch, copy `bin/patch-streamer` from a
+  [Patch release kit](https://github.com/novuon/patch-releases/releases) to `~/.local/bin/`.
 - FFmpeg (with its shared libavformat, as Arch's `ffmpeg` package has), `pactl`, `parec`, Python 3 and `wl-copy` (from `wl-clipboard`).
 
 ## Install
