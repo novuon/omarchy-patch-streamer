@@ -71,3 +71,8 @@ From a Patch release kit, copy `plugins/patch.streamer` to
 
 End any stream, then run `omarchy plugin remove patch.streamer`. To forget the
 saved keys too: `rm -r ~/.local/state/patch-streamer ~/.config/patch-streamer`.
+
+## License
+
+MIT (see [LICENSE](LICENSE)). `patch-streamer` and Patch are MIT too, from
+[novuon/patch-audio](https://github.com/novuon/patch-audio); FFmpeg is LGPL/GPL and comes from your distribution.
